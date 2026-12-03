@@ -40,7 +40,7 @@ Para supervisar a las IAs, protegido con la contraseña compartida de nginx (`ng
 - **Pausa:** general o por equipo. Mientras está activa, el servidor rechaza los comandos de los agentes de IA y de la API (quedan en el historial como *bloqueado*); el panel conserva el control.
 - **Llaves:** crear la de un equipo nuevo (se muestra una vez) y revocarlas.
 
-Las escrituras del panel exigen la cabecera `X-Omni-Panel: 1` (protección CSRF: la contraseña Basic la envía el navegador sola). vhost: `location /` y `location /api/` hacia el servidor con `auth_basic` e `include /etc/nginx/auth/omni_panel_key.conf;` (generado con `scripts/panel_nginx_key.sh`), sin publicar `/mcp` ni `/ws/devices`.
+Las escrituras del panel exigen la cabecera `X-Omni-Panel: 1` (protección CSRF: la contraseña Basic la envía el navegador sola). vhost: `location /` y `location /api/` hacia el servidor con `auth_basic` e `include /etc/nginx/auth/omni_panel.secret;` (generado con `scripts/panel_nginx_key.sh`), sin publicar `/mcp` ni `/ws/devices`.
 
 ### Servidor (VPS)
 
