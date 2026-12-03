@@ -88,17 +88,27 @@
                     android:id="@+id/etServerUrl"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:hint="http://192.168.1.100:8090"
+                    android:hint="https://omni.jeisson.top"
                     android:textColor="#FFFFFF"
                     android:textColorHint="#666666"
                     android:inputType="textUri"
+                    android:layout_marginTop="6dp" />
+
+                <EditText
+                    android:id="@+id/etDeviceToken"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:hint="Token del dispositivo (odt_...)"
+                    android:textColor="#FFFFFF"
+                    android:textColorHint="#666666"
+                    android:inputType="textPassword"
                     android:layout_marginTop="6dp" />
 
                 <Button
                     android:id="@+id/btnSaveServerUrl"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Guardar URL"
+                    android:text="Guardar"
                     android:layout_gravity="end"
                     android:layout_marginTop="8dp" />
 

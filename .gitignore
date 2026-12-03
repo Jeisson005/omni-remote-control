@@ -27,3 +27,8 @@ config.env
 .DS_Store
 .vscode/
 .idea/
+
+# Android / Gradle build output
+client-android/.gradle/
+client-android/**/build/
+client-android/local.properties

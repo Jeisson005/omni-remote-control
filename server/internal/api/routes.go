@@ -9,83 +9,177 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Jeisson005/omni-remote-control/server/internal/auth"
 	"github.com/Jeisson005/omni-remote-control/server/internal/db"
 	"github.com/Jeisson005/omni-remote-control/server/internal/models"
 	"github.com/Jeisson005/omni-remote-control/server/internal/ws"
 	"github.com/google/uuid"
 )
 
+// Version of the server (reported over MCP).
+const Version = "0.2.0"
+
 type Server struct {
-	db  *db.DB
-	hub *ws.Hub
+	db   *db.DB
+	hub  *ws.Hub
+	auth *auth.Auth
 }
 
-func NewServer(database *db.DB, hub *ws.Hub) *Server {
-	return &Server{
-		db:  database,
-		hub: hub,
-	}
+func NewServer(database *db.DB, hub *ws.Hub, a *auth.Auth) *Server {
+	return &Server{db: database, hub: hub, auth: a}
 }
 
 func (s *Server) SetupRoutes() http.Handler {
 	mux := http.NewServeMux()
 
-	// WebSocket endpoint
+	// Devices: WebSocket (token checked by the hub) and HTTP ingest (token checked in authorize).
 	mux.HandleFunc("/ws/devices", s.hub.HandleWebSocket)
-
-	// Health check
 	mux.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "time": time.Now().UTC().Format(time.RFC3339)})
 	})
-
-	// API v1
-	mux.HandleFunc("/api/v1/devices", s.handleDevices)
-	mux.HandleFunc("/api/v1/devices/", s.handleDeviceSubroutes)
-	mux.HandleFunc("/api/v1/commands/", s.handleCommands)
-	mux.HandleFunc("/api/v1/telemetry", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		var metric models.TelemetryMetric
-		if err := json.NewDecoder(r.Body).Decode(&metric); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid telemetry payload: " + err.Error()})
-			return
-		}
-		if metric.DeviceID == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "device_id is required"})
-			return
-		}
-		if metric.RecordedAt.IsZero() {
-			metric.RecordedAt = time.Now()
-		}
-		if err := s.db.InsertTelemetry(&metric); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to store telemetry: " + err.Error()})
-			return
-		}
-		_ = s.db.UpdateDeviceStatus(metric.DeviceID, "online")
-		writeJSON(w, http.StatusCreated, map[string]interface{}{"status": "success", "metric": metric})
-	})
-
-	// Ingesta directa de notificaciones y SMS (clientes Android con WorkManager/BroadcastReceiver)
+	mux.HandleFunc("/api/v1/telemetry", s.handleTelemetryIngest)
 	mux.HandleFunc("/api/v1/notifications", s.handleNotificationIngest)
 	mux.HandleFunc("/api/v1/sms", s.handleSmsIngest)
 
-	// MCP Tools metadata & invocation
+	// Admin (people, scripts, AI agents)
+	mux.HandleFunc("/api/v1/devices", s.handleDevices)
+	mux.HandleFunc("/api/v1/devices/", s.handleDeviceSubroutes)
+	mux.HandleFunc("/api/v1/commands/", s.handleCommands)
+	mux.HandleFunc("/api/v1/device-tokens", s.handleDeviceTokens)
+	mux.HandleFunc("/api/v1/device-tokens/", s.handleDeviceTokens)
 	mux.HandleFunc("/api/v1/mcp/tools", s.handleMCPTools)
 	mux.HandleFunc("/api/v1/mcp/tools/call", s.handleMCPToolCall)
+	mux.Handle("/mcp", s.mcpHandler())
 
-	// CORS wrapper
+	return s.authorize(mux)
+}
+
+// isDeviceRoute tells the endpoints a device reports to (device token or admin key).
+func isDeviceRoute(r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		return false
+	}
+	switch r.URL.Path {
+	case "/api/v1/telemetry", "/api/v1/notifications", "/api/v1/sms":
+		return true
+	}
+	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	return len(parts) == 5 && parts[0] == "api" && parts[2] == "devices" &&
+		(parts[4] == "telemetry" || parts[4] == "events" || parts[4] == "fcm-token")
+}
+
+func (s *Server) authorize(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusOK)
+		switch {
+		case r.URL.Path == "/health" || r.URL.Path == "/ws/devices":
+			next.ServeHTTP(w, r)
+		case s.auth.IsAdmin(r):
+			next.ServeHTTP(w, r)
+		case isDeviceRoute(r):
+			t := s.auth.Device(r)
+			if t == nil {
+				auth.Unauthorized(w)
+				return
+			}
+			next.ServeHTTP(w, auth.WithDevice(r, t))
+		default:
+			auth.Unauthorized(w)
+		}
+	})
+}
+
+// deviceFor returns the device a device-authenticated request may write to:
+// the token's device, binding the token on first use. Admin requests may
+// write to any device (claimed must then be set).
+func (s *Server) deviceFor(w http.ResponseWriter, r *http.Request, claimed string) (string, bool) {
+	t := auth.DeviceFrom(r)
+	if t == nil {
+		if claimed == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "device_id is required"})
+			return "", false
+		}
+		return claimed, true
+	}
+	if claimed == "" {
+		claimed = t.DeviceID
+	}
+	if err := s.db.BindDeviceToken(t, claimed); err != nil {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
+		return "", false
+	}
+	return t.DeviceID, true
+}
+
+func (s *Server) handleTelemetryIngest(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var metric models.TelemetryMetric
+	if err := json.NewDecoder(r.Body).Decode(&metric); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid telemetry payload: " + err.Error()})
+		return
+	}
+	deviceID, ok := s.deviceFor(w, r, metric.DeviceID)
+	if !ok {
+		return
+	}
+	metric.DeviceID = deviceID
+	if metric.RecordedAt.IsZero() {
+		metric.RecordedAt = time.Now()
+	}
+	if err := s.db.InsertTelemetry(&metric); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to store telemetry: " + err.Error()})
+		return
+	}
+	_ = s.db.UpdateDeviceStatus(metric.DeviceID, "online")
+	writeJSON(w, http.StatusCreated, map[string]interface{}{"status": "success"})
+}
+
+// handleDeviceTokens: POST {name} creates a token (shown once), GET lists,
+// DELETE /api/v1/device-tokens/{id} revokes and disconnects the device.
+func (s *Server) handleDeviceTokens(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, "/api/v1/device-tokens"), "/")
+	switch {
+	case id == "" && r.Method == http.MethodGet:
+		tokens, err := s.db.ListDeviceTokens()
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		mux.ServeHTTP(w, r)
-	})
+		writeJSON(w, http.StatusOK, tokens)
+	case id == "" && r.Method == http.MethodPost:
+		var req struct {
+			Name string `json:"name"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if strings.TrimSpace(req.Name) == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name is required"})
+			return
+		}
+		t, plain, err := s.db.CreateDeviceToken(strings.TrimSpace(req.Name))
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"id": t.ID, "name": t.Name, "token": plain})
+	case id != "" && r.Method == http.MethodDelete:
+		deviceID, found, err := s.db.RevokeDeviceToken(id)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		if !found {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "token not found or already revoked"})
+			return
+		}
+		if deviceID != "" {
+			s.hub.Disconnect(deviceID)
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "revoked", "device_id": deviceID})
+	default:
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+	}
 }
 
 func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
@@ -152,33 +246,11 @@ func (s *Server) handleDeviceSubroutes(w http.ResponseWriter, r *http.Request) {
 			}
 
 			if isLive {
-				output, err := s.executeDeviceCommand(deviceID, "collect_telemetry", map[string]interface{}{})
+				metric, err := s.liveTelemetry(deviceID)
 				if err != nil {
-					writeJSON(w, http.StatusBadGateway, map[string]interface{}{
-						"error": "Failed to collect live telemetry: " + err.Error(),
-					})
+					writeJSON(w, http.StatusBadGateway, map[string]interface{}{"error": "Failed to collect live telemetry: " + err.Error()})
 					return
 				}
-
-				var metric models.TelemetryMetric
-				if err := json.Unmarshal([]byte(output), &metric); err != nil {
-					writeJSON(w, http.StatusInternalServerError, map[string]interface{}{
-						"error": "Failed to parse telemetry data: " + err.Error(),
-					})
-					return
-				}
-
-				if metric.DeviceID == "" {
-					metric.DeviceID = deviceID
-				}
-				if metric.RecordedAt.IsZero() {
-					metric.RecordedAt = time.Now()
-				}
-
-				// Guardar en base de datos la medición obtenida a demanda
-				_ = s.db.InsertTelemetry(&metric)
-				_ = s.db.UpdateDeviceStatus(deviceID, "online")
-
 				writeJSON(w, http.StatusOK, metric)
 				return
 			}
@@ -204,9 +276,11 @@ func (s *Server) handleDeviceSubroutes(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid telemetry payload: " + err.Error()})
 				return
 			}
-			if metric.DeviceID == "" {
-				metric.DeviceID = deviceID
+			dev, ok := s.deviceFor(w, r, deviceID)
+			if !ok {
+				return
 			}
+			deviceID, metric.DeviceID = dev, dev
 			if metric.RecordedAt.IsZero() {
 				metric.RecordedAt = time.Now()
 			}
@@ -243,9 +317,11 @@ func (s *Server) handleDeviceSubroutes(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid event payload: " + err.Error()})
 				return
 			}
-			if ev.DeviceID == "" {
-				ev.DeviceID = deviceID
+			dev, ok := s.deviceFor(w, r, deviceID)
+			if !ok {
+				return
 			}
+			deviceID, ev.DeviceID = dev, dev
 			if ev.CreatedAt.IsZero() {
 				ev.CreatedAt = time.Now()
 			}
@@ -304,37 +380,26 @@ func (s *Server) handleDeviceSubroutes(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 
 	case "screenshot":
-		if r.Method == http.MethodGet {
-			output, err := s.executeDeviceCommand(deviceID, "gui_screenshot", map[string]interface{}{})
-			if err != nil {
-				writeJSON(w, http.StatusBadGateway, map[string]interface{}{
-					"error": err.Error(),
-				})
-				return
-			}
-
-			if output == "" {
-				writeJSON(w, http.StatusInternalServerError, map[string]interface{}{
-					"error": "Failed to capture screenshot: output was empty",
-				})
-				return
-			}
-
-			imgBytes, err := base64.StdEncoding.DecodeString(strings.TrimSpace(output))
-			if err != nil {
-				writeJSON(w, http.StatusInternalServerError, map[string]interface{}{
-					"error": "Failed to decode screenshot base64 image: " + err.Error(),
-				})
-				return
-			}
-
-			w.Header().Set("Content-Type", "image/png")
-			w.Header().Set("Content-Length", strconv.Itoa(len(imgBytes)))
-			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(imgBytes)
+		if r.Method != http.MethodGet {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		payload := map[string]any{"max_width": 0}
+		for _, k := range []string{"max_width", "x", "y", "width", "height"} {
+			if v, err := strconv.Atoi(r.URL.Query().Get(k)); err == nil {
+				payload[k] = v
+			}
+		}
+		res, err := s.screenshot(deviceID, payload)
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]interface{}{"error": err.Error()})
+			return
+		}
+		w.Header().Set("Content-Type", res.ImageMIME)
+		w.Header().Set("Content-Length", strconv.Itoa(len(res.Image)))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(res.Image)
+		return
 
 	case "notifications":
 		// /api/v1/devices/{id}/notifications/action
@@ -461,7 +526,11 @@ func (s *Server) handleDeviceSubroutes(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "token is required"})
 			return
 		}
-		if err := s.db.UpdateDeviceFCMToken(deviceID, req.Token); err != nil {
+		dev, ok := s.deviceFor(w, r, deviceID)
+		if !ok {
+			return
+		}
+		if err := s.db.UpdateDeviceFCMToken(dev, req.Token); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
@@ -560,16 +629,17 @@ func (s *Server) handleNotificationIngest(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid notification payload: " + err.Error()})
 		return
 	}
-	if n.DeviceID == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "device_id is required"})
+	deviceID, ok := s.deviceFor(w, r, n.DeviceID)
+	if !ok {
 		return
 	}
+	n.DeviceID = deviceID
 	if err := s.db.InsertNotification(&n); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to store notification: " + err.Error()})
 		return
 	}
 	_ = s.db.UpdateDeviceStatus(n.DeviceID, "online")
-	writeJSON(w, http.StatusCreated, map[string]interface{}{"status": "success", "notification": n})
+	writeJSON(w, http.StatusCreated, map[string]interface{}{"status": "success"})
 }
 
 // handleSmsIngest recibe SMS reenviados de forma directa por el cliente Android.
@@ -583,16 +653,17 @@ func (s *Server) handleSmsIngest(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid sms payload: " + err.Error()})
 		return
 	}
-	if m.DeviceID == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "device_id is required"})
+	deviceID, ok := s.deviceFor(w, r, m.DeviceID)
+	if !ok {
 		return
 	}
+	m.DeviceID = deviceID
 	if err := s.db.InsertSms(&m); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Failed to store sms: " + err.Error()})
 		return
 	}
 	_ = s.db.UpdateDeviceStatus(m.DeviceID, "online")
-	writeJSON(w, http.StatusCreated, map[string]interface{}{"status": "success", "sms": m})
+	writeJSON(w, http.StatusCreated, map[string]interface{}{"status": "success"})
 }
 
 func (s *Server) executeDeviceCommand(deviceID, commandType string, payload map[string]interface{}) (string, error) {
@@ -697,489 +768,44 @@ func (s *Server) handleCommands(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, cmd)
 }
 
+// handleMCPTools lists the tools for plain REST callers (MCP clients use /mcp).
 func (s *Server) handleMCPTools(w http.ResponseWriter, r *http.Request) {
-	tools := []map[string]interface{}{
-		{
-			"name":        "list_devices",
-			"description": "Obtiene la lista de todos los dispositivos conectados y registrados con su estado y telemetría.",
-			"inputSchema": map[string]interface{}{
-				"type":       "object",
-				"properties": map[string]interface{}{},
-			},
-		},
-		{
-			"name":        "get_device_telemetry",
-			"description": "Obtiene la telemetría de un dispositivo (CPU, RAM, ventanas, procesos). Soporta historial o medición fresca en vivo a demanda.",
-			"inputSchema": map[string]interface{}{
-				"type": "object",
-				"properties": map[string]interface{}{
-					"device_id": map[string]interface{}{"type": "string", "description": "ID del dispositivo"},
-					"limit":     map[string]interface{}{"type": "integer", "description": "Cantidad de registros históricos"},
-					"live":      map[string]interface{}{"type": "boolean", "description": "Si es true, solicita una medición fresca en vivo al dispositivo, la persiste en la base de datos y la entrega."},
-				},
-				"required": []string{"device_id"},
-			},
-		},
-		{
-			"name":        "execute_shell_command",
-			"description": "Ejecuta un comando en la terminal remota del cliente y retorna stdout, stderr y código de salida.",
-			"inputSchema": map[string]interface{}{
-				"type": "object",
-				"properties": map[string]interface{}{
-					"device_id": map[string]interface{}{"type": "string", "description": "ID del dispositivo"},
-					"command":   map[string]interface{}{"type": "string", "description": "Comando bash/sh a ejecutar"},
-					"timeout":   map[string]interface{}{"type": "integer", "description": "Timeout en segundos (opcional)"},
-				},
-				"required": []string{"device_id", "command"},
-			},
-		},
-		{
-			"name":        "control_gui",
-			"description": "Controla la interfaz gráfica del dispositivo usando xdotool/wmctrl (mouse, teclado, gestión de ventanas).",
-			"inputSchema": map[string]interface{}{
-				"type": "object",
-				"properties": map[string]interface{}{
-					"device_id": map[string]interface{}{"type": "string", "description": "ID del dispositivo"},
-					"action":    map[string]interface{}{"type": "string", "description": "click, move, type, key, list_windows, focus_window, close_window"},
-					"x":         map[string]interface{}{"type": "integer", "description": "Coordenada X para mouse"},
-					"y":         map[string]interface{}{"type": "integer", "description": "Coordenada Y para mouse"},
-					"text":      map[string]interface{}{"type": "string", "description": "Texto a tipear"},
-					"key":       map[string]interface{}{"type": "string", "description": "Tecla o atajo (ej. Return, ctrl+c)"},
-					"window_id": map[string]interface{}{"type": "string", "description": "ID o título de ventana"},
-				},
-				"required": []string{"device_id", "action"},
-			},
-		},
-		{
-			"name":        "get_device_screenshot",
-			"description": "Captura en tiempo real la pantalla del dispositivo cliente y retorna la imagen codificada en base64 (PNG).",
-			"inputSchema": map[string]interface{}{
-				"type": "object",
-				"properties": map[string]interface{}{
-					"device_id": map[string]interface{}{"type": "string", "description": "ID del dispositivo"},
-				},
-				"required": []string{"device_id"},
-			},
-		},
-		{
-			"name":        "get_device_events",
-			"description": "Consulta eventos de ciclo de vida y red de un dispositivo (inicio, apagado, desconexiones, cambios de red, alertas de batería).",
-			"inputSchema": map[string]interface{}{
-				"type": "object",
-				"properties": map[string]interface{}{
-					"device_id":  map[string]interface{}{"type": "string", "description": "ID del dispositivo"},
-					"event_type": map[string]interface{}{"type": "string", "description": "Filtrar por tipo de evento (ej. client_started, client_stopping, network_changed, battery_low)"},
-					"limit":      map[string]interface{}{"type": "integer", "description": "Cantidad máxima de eventos (default 20)"},
-				},
-				"required": []string{"device_id"},
-			},
-		},
-		{
-			"name":        "get_device_notifications",
-			"description": "Consulta las notificaciones capturadas de otras apps en un dispositivo Android (WhatsApp, correo, bancos, etc.). Con live=true despierta al dispositivo vía FCM y obtiene además las notificaciones activas en tiempo real.",
-			"inputSchema": map[string]interface{}{
-				"type": "object",
-				"properties": map[string]interface{}{
-					"device_id": map[string]interface{}{"type": "string", "description": "ID del dispositivo Android"},
-					"limit":     map[string]interface{}{"type": "integer", "description": "Cantidad máxima de notificaciones (default 50)"},
-					"live":      map[string]interface{}{"type": "boolean", "description": "Si es true, despierta el dispositivo y lee las notificaciones activas ahora mismo."},
-				},
-				"required": []string{"device_id"},
-			},
-		},
-		{
-			"name":        "get_device_sms",
-			"description": "Consulta los SMS de un dispositivo Android (entrantes reenviados e historial de la bandeja de entrada). Con live=true despierta al dispositivo vía FCM y extrae el historial completo vía READ_SMS.",
-			"inputSchema": map[string]interface{}{
-				"type": "object",
-				"properties": map[string]interface{}{
-					"device_id": map[string]interface{}{"type": "string", "description": "ID del dispositivo Android"},
-					"limit":     map[string]interface{}{"type": "integer", "description": "Cantidad máxima de mensajes (default 50)"},
-					"live":      map[string]interface{}{"type": "boolean", "description": "Si es true, despierta el dispositivo y lee la bandeja de entrada ahora mismo."},
-				},
-				"required": []string{"device_id"},
-			},
-		},
-		{
-			"name":        "send_device_sms",
-			"description": "Envía un SMS desde un dispositivo Android remoto (requiere permiso SEND_SMS).",
-			"inputSchema": map[string]interface{}{
-				"type": "object",
-				"properties": map[string]interface{}{
-					"device_id": map[string]interface{}{"type": "string", "description": "ID del dispositivo Android"},
-					"address":   map[string]interface{}{"type": "string", "description": "Número de teléfono destino"},
-					"body":      map[string]interface{}{"type": "string", "description": "Contenido del mensaje"},
-				},
-				"required": []string{"device_id", "address", "body"},
-			},
-		},
-		{
-			"name":        "notification_action",
-			"description": "Ejecuta un botón de acción de una notificación Android (por ejemplo 'Responder' o 'Marcar como leído') identificado por su key y el índice de acción.",
-			"inputSchema": map[string]interface{}{
-				"type": "object",
-				"properties": map[string]interface{}{
-					"device_id":    map[string]interface{}{"type": "string", "description": "ID del dispositivo Android"},
-					"key":          map[string]interface{}{"type": "string", "description": "Key de la notificación (campo external_id)"},
-					"action_index": map[string]interface{}{"type": "integer", "description": "Índice del botón de acción a ejecutar (default 0)"},
-					"reply_text":   map[string]interface{}{"type": "string", "description": "Texto opcional para acciones de respuesta directa (RemoteInput)"},
-				},
-				"required": []string{"device_id", "key"},
-			},
-		},
-		{
-			"name":        "unlock_device",
-			"description": "Desbloquea la pantalla de un dispositivo Android (Device Owner, Shizuku/locksettings o patrón local). Requiere que el dispositivo ya tenga una estrategia de desbloqueo configurada.",
-			"inputSchema": map[string]interface{}{
-				"type": "object",
-				"properties": map[string]interface{}{
-					"device_id": map[string]interface{}{"type": "string", "description": "ID del dispositivo Android"},
-				},
-				"required": []string{"device_id"},
-			},
-		},
-		{
-			"name":        "lock_device",
-			"description": "Bloquea la pantalla de un dispositivo Android (Device Admin o Shizuku).",
-			"inputSchema": map[string]interface{}{
-				"type": "object",
-				"properties": map[string]interface{}{
-					"device_id": map[string]interface{}{"type": "string", "description": "ID del dispositivo Android"},
-				},
-				"required": []string{"device_id"},
-			},
-		},
-		{
-			"name":        "wake_device",
-			"description": "Enciende la pantalla de un dispositivo Android sin desbloquearlo.",
-			"inputSchema": map[string]interface{}{
-				"type": "object",
-				"properties": map[string]interface{}{
-					"device_id": map[string]interface{}{"type": "string", "description": "ID del dispositivo Android"},
-				},
-				"required": []string{"device_id"},
-			},
-		},
-		{
-			"name":        "grant_device_permission",
-			"description": "Concede o revoca un permiso peligroso en un dispositivo Android de forma silenciosa usando Shizuku (pm grant/revoke).",
-			"inputSchema": map[string]interface{}{
-				"type": "object",
-				"properties": map[string]interface{}{
-					"device_id":  map[string]interface{}{"type": "string", "description": "ID del dispositivo Android"},
-					"package":    map[string]interface{}{"type": "string", "description": "Paquete destino (ej. com.example.app)"},
-					"permission": map[string]interface{}{"type": "string", "description": "Permiso (ej. android.permission.CAMERA)"},
-					"grant":      map[string]interface{}{"type": "boolean", "description": "true para conceder, false para revocar"},
-				},
-				"required": []string{"device_id", "package", "permission"},
-			},
-		},
-		{
-			"name":        "set_device_control_mode",
-			"description": "Cambia el modo de control de un dispositivo Android ('auto' desatendido o 'consent' con aprobación del usuario). Requiere que el dispositivo permita cambios remotos de modo.",
-			"inputSchema": map[string]interface{}{
-				"type": "object",
-				"properties": map[string]interface{}{
-					"device_id": map[string]interface{}{"type": "string", "description": "ID del dispositivo Android"},
-					"mode":      map[string]interface{}{"type": "string", "description": "'auto' o 'consent'"},
-				},
-				"required": []string{"device_id", "mode"},
-			},
-		},
+	tools := make([]map[string]any, 0, len(toolDefs))
+	for _, t := range toolDefs {
+		tools = append(tools, map[string]any{"name": t.Name, "description": t.Description, "inputSchema": t.schema()})
 	}
-
-	writeJSON(w, http.StatusOK, map[string]interface{}{"tools": tools})
+	writeJSON(w, http.StatusOK, map[string]any{"tools": tools})
 }
 
+// handleMCPToolCall runs a tool for plain REST callers: {"name", "arguments"}.
 func (s *Server) handleMCPToolCall(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-
 	var req struct {
-		Name      string                 `json:"name"`
-		Arguments map[string]interface{} `json:"arguments"`
+		Name      string         `json:"name"`
+		Arguments map[string]any `json:"arguments"`
 	}
-
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid request body"})
 		return
 	}
-
-	switch req.Name {
-	case "list_devices":
-		devices, err := s.db.GetDevices()
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
+	res, err := s.runTool(r.Context(), req.Name, req.Arguments)
+	if err != nil {
+		status := http.StatusBadGateway
+		if te, ok := err.(*toolError); ok {
+			status = te.status
 		}
-		for i := range devices {
-			if s.hub.IsDeviceOnline(devices[i].ID) {
-				devices[i].Status = "online"
-			}
-		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"result": devices})
-
-	case "get_device_telemetry":
-		deviceID, _ := req.Arguments["device_id"].(string)
-		isLive, _ := req.Arguments["live"].(bool)
-
-		if isLive {
-			output, err := s.executeDeviceCommand(deviceID, "collect_telemetry", map[string]interface{}{})
-			if err != nil {
-				writeJSON(w, http.StatusBadGateway, map[string]interface{}{"error": "Failed to collect live telemetry: " + err.Error()})
-				return
-			}
-
-			var metric models.TelemetryMetric
-			if err := json.Unmarshal([]byte(output), &metric); err != nil {
-				writeJSON(w, http.StatusInternalServerError, map[string]interface{}{"error": "Failed to parse live telemetry: " + err.Error()})
-				return
-			}
-
-			if metric.DeviceID == "" {
-				metric.DeviceID = deviceID
-			}
-			if metric.RecordedAt.IsZero() {
-				metric.RecordedAt = time.Now()
-			}
-
-			_ = s.db.InsertTelemetry(&metric)
-			_ = s.db.UpdateDeviceStatus(deviceID, "online")
-
-			writeJSON(w, http.StatusOK, map[string]interface{}{"result": metric})
-			return
-		}
-
-		limit := 10
-		if l, ok := req.Arguments["limit"].(float64); ok && l > 0 {
-			limit = int(l)
-		}
-		metrics, err := s.db.GetTelemetry(deviceID, limit)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"result": metrics})
-
-	case "execute_shell_command":
-		deviceID, _ := req.Arguments["device_id"].(string)
-		commandStr, _ := req.Arguments["command"].(string)
-		timeoutSec := 15
-		if t, ok := req.Arguments["timeout"].(float64); ok && t > 0 {
-			timeoutSec = int(t)
-		}
-
-		cmd := &models.Command{
-			ID:        uuid.New().String(),
-			DeviceID:  deviceID,
-			Type:      "shell",
-			Payload:   map[string]interface{}{"command": commandStr},
-			CreatedAt: time.Now(),
-		}
-
-		res, err := s.hub.SendCommand(cmd, time.Duration(timeoutSec)*time.Second)
-		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]interface{}{"error": err.Error(), "result": res})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"result": res})
-
-	case "control_gui":
-		deviceID, _ := req.Arguments["device_id"].(string)
-		action, _ := req.Arguments["action"].(string)
-		delete(req.Arguments, "device_id")
-
-		cmd := &models.Command{
-			ID:        uuid.New().String(),
-			DeviceID:  deviceID,
-			Type:      "gui_" + action,
-			Payload:   req.Arguments,
-			CreatedAt: time.Now(),
-		}
-
-		res, err := s.hub.SendCommand(cmd, 15*time.Second)
-		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]interface{}{"error": err.Error(), "result": res})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"result": res})
-
-	case "get_device_screenshot":
-		deviceID, _ := req.Arguments["device_id"].(string)
-		output, err := s.executeDeviceCommand(deviceID, "gui_screenshot", map[string]interface{}{})
-		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]interface{}{"error": err.Error()})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{
-			"result": map[string]interface{}{
-				"device_id":    deviceID,
-				"format":       "png",
-				"image_base64": output,
-			},
-		})
-
-	case "get_device_events":
-		deviceID, _ := req.Arguments["device_id"].(string)
-		eventType, _ := req.Arguments["event_type"].(string)
-		limit := 20
-		if l, ok := req.Arguments["limit"].(float64); ok && l > 0 {
-			limit = int(l)
-		}
-		events, err := s.db.GetEvents(deviceID, eventType, limit)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"result": events})
-
-	case "get_device_notifications":
-		deviceID, _ := req.Arguments["device_id"].(string)
-		isLive, _ := req.Arguments["live"].(bool)
-		limit := 50
-		if l, ok := req.Arguments["limit"].(float64); ok && l > 0 {
-			limit = int(l)
-		}
-
-		if isLive {
-			records, err := s.collectLiveNotifications(deviceID, limit)
-			if err != nil {
-				writeJSON(w, http.StatusBadGateway, map[string]interface{}{"error": err.Error()})
-				return
-			}
-			writeJSON(w, http.StatusOK, map[string]interface{}{"result": records})
-			return
-		}
-
-		records, err := s.db.GetNotifications(deviceID, limit)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"result": records})
-
-	case "get_device_sms":
-		deviceID, _ := req.Arguments["device_id"].(string)
-		isLive, _ := req.Arguments["live"].(bool)
-		limit := 50
-		if l, ok := req.Arguments["limit"].(float64); ok && l > 0 {
-			limit = int(l)
-		}
-
-		if isLive {
-			messages, err := s.collectLiveSms(deviceID, limit)
-			if err != nil {
-				writeJSON(w, http.StatusBadGateway, map[string]interface{}{"error": err.Error()})
-				return
-			}
-			writeJSON(w, http.StatusOK, map[string]interface{}{"result": messages})
-			return
-		}
-
-		messages, err := s.db.GetSmsMessages(deviceID, limit)
-		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"result": messages})
-
-	case "send_device_sms":
-		deviceID, _ := req.Arguments["device_id"].(string)
-		address, _ := req.Arguments["address"].(string)
-		body, _ := req.Arguments["body"].(string)
-		if address == "" || body == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "address and body are required"})
-			return
-		}
-		output, err := s.executeDeviceCommand(deviceID, "send_sms", map[string]interface{}{
-			"address": address,
-			"body":    body,
-		})
-		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]interface{}{"error": err.Error()})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"result": output})
-
-	case "notification_action":
-		deviceID, _ := req.Arguments["device_id"].(string)
-		key, _ := req.Arguments["key"].(string)
-		actionIndex := 0
-		if idx, ok := req.Arguments["action_index"].(float64); ok {
-			actionIndex = int(idx)
-		}
-		replyText, _ := req.Arguments["reply_text"].(string)
-		if key == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "key is required"})
-			return
-		}
-		output, err := s.executeDeviceCommand(deviceID, "notification_action", map[string]interface{}{
-			"key":          key,
-			"action_index": actionIndex,
-			"reply_text":   replyText,
-		})
-		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]interface{}{"error": err.Error()})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"result": output})
-
-	case "unlock_device", "lock_device", "wake_device":
-		deviceID, _ := req.Arguments["device_id"].(string)
-		commandType := map[string]string{
-			"unlock_device": "unlock_device",
-			"lock_device":   "lock_device",
-			"wake_device":   "wake_device",
-		}[req.Name]
-		output, err := s.executeDeviceCommand(deviceID, commandType, map[string]interface{}{})
-		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]interface{}{"error": err.Error()})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"result": output})
-
-	case "grant_device_permission":
-		deviceID, _ := req.Arguments["device_id"].(string)
-		pkg, _ := req.Arguments["package"].(string)
-		permission, _ := req.Arguments["permission"].(string)
-		grant, _ := req.Arguments["grant"].(bool)
-		if pkg == "" || permission == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "package and permission are required"})
-			return
-		}
-		commandType := "grant_permission"
-		if !grant {
-			commandType = "revoke_permission"
-		}
-		output, err := s.executeDeviceCommand(deviceID, commandType, map[string]interface{}{
-			"package":    pkg,
-			"permission": permission,
-		})
-		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]interface{}{"error": err.Error()})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"result": output})
-
-	case "set_device_control_mode":
-		deviceID, _ := req.Arguments["device_id"].(string)
-		mode, _ := req.Arguments["mode"].(string)
-		if mode != "auto" && mode != "consent" {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "mode must be 'auto' or 'consent'"})
-			return
-		}
-		output, err := s.executeDeviceCommand(deviceID, "set_control_mode", map[string]interface{}{"mode": mode})
-		if err != nil {
-			writeJSON(w, http.StatusBadGateway, map[string]interface{}{"error": err.Error()})
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"result": output})
-
-	default:
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Unknown tool"})
+		writeJSON(w, status, map[string]string{"error": err.Error()})
+		return
 	}
+	if res.Image != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"result": res.Data, "text": res.Text,
+			"mime": res.ImageMIME, "image_base64": base64.StdEncoding.EncodeToString(res.Image)})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"result": res.Data})
 }
 
 func writeJSON(w http.ResponseWriter, status int, data interface{}) {

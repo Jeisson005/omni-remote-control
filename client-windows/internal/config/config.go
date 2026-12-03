@@ -11,6 +11,7 @@ import (
 
 type Config struct {
 	ServerURL         string        `json:"server_url"`
+	Token             string        `json:"-"`
 	DeviceID          string        `json:"device_id"`
 	DeviceName        string        `json:"device_name"`
 	HeartbeatInterval time.Duration `json:"heartbeat_interval"`
@@ -18,10 +19,46 @@ type Config struct {
 	AgentVersion      string        `json:"agent_version"`
 }
 
+// DataDir is where install.ps1 writes config.env and device-id:
+// %LOCALAPPDATA%\OmniAgent (the agent runs as the logged-on user).
+func DataDir() string {
+	base := os.Getenv("LOCALAPPDATA")
+	if base == "" {
+		home, _ := os.UserHomeDir()
+		base = filepath.Join(home, "AppData", "Local")
+	}
+	return filepath.Join(base, "OmniAgent")
+}
+
+// loadEnvFile sets KEY=VALUE lines from config.env for keys not already set
+// (a Scheduled Task has no environment of its own).
+func loadEnvFile(path string) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(strings.TrimPrefix(line, "\ufeff"))
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		k = strings.TrimSpace(k)
+		if os.Getenv(k) == "" {
+			_ = os.Setenv(k, strings.Trim(strings.TrimSpace(v), `"'`))
+		}
+	}
+}
+
 func LoadConfig() *Config {
+	loadEnvFile(filepath.Join(DataDir(), "config.env"))
+
 	serverURL := os.Getenv("OMNI_SERVER_URL")
 	if serverURL == "" {
-		serverURL = "ws://localhost:8090/ws/devices"
+		serverURL = "wss://omni.jeisson.top/ws/devices"
 	}
 
 	hostname, _ := os.Hostname()
@@ -48,11 +85,12 @@ func LoadConfig() *Config {
 
 	return &Config{
 		ServerURL:         serverURL,
+		Token:             strings.TrimSpace(os.Getenv("OMNI_TOKEN")),
 		DeviceID:          deviceID,
 		DeviceName:        deviceName,
 		HeartbeatInterval: time.Duration(heartbeatSec) * time.Second,
 		MetricsInterval:   time.Duration(metricsSec) * time.Second,
-		AgentVersion:      "v0.1.0",
+		AgentVersion:      "v0.2.0",
 	}
 }
 
@@ -61,13 +99,10 @@ func getOrCreateDeviceID() string {
 		return id
 	}
 
-	programData := os.Getenv("ProgramData")
-	if programData == "" {
-		programData = `C:\ProgramData`
-	}
+	programData := DataDir()
 
 	paths := []string{
-		filepath.Join(programData, "OmniAgent", "device-id"),
+		filepath.Join(programData, "device-id"),
 		filepath.Join(".", ".omni-device-id"),
 	}
 
@@ -85,7 +120,7 @@ func getOrCreateDeviceID() string {
 	_, _ = rand.Read(buf)
 	generatedID := "windows-" + hex.EncodeToString(buf)
 
-	targetDir := filepath.Join(programData, "OmniAgent")
+	targetDir := programData
 	_ = os.MkdirAll(targetDir, 0755)
 	_ = os.WriteFile(filepath.Join(targetDir, "device-id"), []byte(generatedID), 0644)
 	_ = os.WriteFile(".omni-device-id", []byte(generatedID), 0644)

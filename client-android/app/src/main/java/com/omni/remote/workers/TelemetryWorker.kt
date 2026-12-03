@@ -55,6 +55,7 @@ class TelemetryWorker(
             val requestBody = jsonPayload.toRequestBody("application/json; charset=utf-8".toMediaType())
             val request = Request.Builder()
                 .url(url)
+                .apply { if (prefs.authHeader.isNotEmpty()) header("Authorization", prefs.authHeader) }
                 .post(requestBody)
                 .build()
 

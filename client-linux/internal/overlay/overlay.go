@@ -24,25 +24,32 @@ type SessionOverlay struct {
 	hideDelay   time.Duration
 	stopChan    chan struct{}
 	initialized bool
+	lastTry     time.Time
+	label       string
 }
 
-// NewSessionOverlay initializes the overlay on the current DISPLAY.
-// If X11 is not available, it safely returns a disabled overlay.
+// NewSessionOverlay prepares the banner. The X11 connection is opened on first
+// use (and retried every 30 s), so an agent started before the graphical
+// session still shows the banner once the desktop is up.
 func NewSessionOverlay() *SessionOverlay {
+	return &SessionOverlay{
+		hideDelay: 15 * time.Second,
+		stopChan:  make(chan struct{}),
+	}
+}
+
+// connect opens the X11 window; the caller holds so.mu.
+func (so *SessionOverlay) connect() {
+	so.lastTry = time.Now()
 	display := os.Getenv("DISPLAY")
 	if display == "" {
 		display = ":0"
 	}
 
-	so := &SessionOverlay{
-		hideDelay: 15 * time.Second,
-		stopChan:  make(chan struct{}),
-	}
-
 	conn, err := xgb.NewConnDisplay(display)
 	if err != nil {
 		log.Printf("[Overlay] Could not connect to X11 display %s: %v. Visual banner will be disabled.", display, err)
-		return so
+		return
 	}
 
 	setup := xproto.Setup(conn)
@@ -50,14 +57,14 @@ func NewSessionOverlay() *SessionOverlay {
 	if screen == nil {
 		log.Println("[Overlay] No default screen found on X11 connection.")
 		conn.Close()
-		return so
+		return
 	}
 
 	win, err := xproto.NewWindowId(conn)
 	if err != nil {
 		log.Printf("[Overlay] Failed to generate window ID: %v", err)
 		conn.Close()
-		return so
+		return
 	}
 
 	// Dimensions and coordinates (top-right corner)
@@ -101,7 +108,7 @@ func NewSessionOverlay() *SessionOverlay {
 	if err != nil {
 		log.Printf("[Overlay] Failed to create X11 window: %v", err)
 		conn.Close()
-		return so
+		return
 	}
 
 	// Open fixed standard font
@@ -136,24 +143,37 @@ func NewSessionOverlay() *SessionOverlay {
 	// Event loop to handle Exposure repaints
 	go so.eventLoop()
 
-	return so
+	return
 }
 
-// NotifyActivity indicates a GUI control action has taken place.
-// It maps the window if hidden and resets the 15-second inactivity hide timer.
-func (so *SessionOverlay) NotifyActivity() {
-	if so == nil || !so.initialized {
+// NotifyActivity shows the banner with what is being done (label) and resets
+// the 15-second inactivity hide timer. Every remote command calls it.
+func (so *SessionOverlay) NotifyActivity(label string) {
+	if so == nil {
 		return
 	}
 
 	so.mu.Lock()
 	defer so.mu.Unlock()
 
+	if !so.initialized {
+		if time.Since(so.lastTry) < 30*time.Second {
+			return
+		}
+		so.connect()
+		if !so.initialized {
+			return
+		}
+	}
+
+	so.label = label
 	if !so.mapped {
 		_ = xproto.MapWindowChecked(so.conn, so.win).Check()
 		so.mapped = true
-		so.render()
+		// Keep it above windows created later (override-redirect windows are not restacked by the WM).
+		_ = xproto.ConfigureWindowChecked(so.conn, so.win, xproto.ConfigWindowStackMode, []uint32{xproto.StackModeAbove}).Check()
 	}
+	so.render()
 
 	if so.timer != nil {
 		so.timer.Stop()
@@ -167,6 +187,21 @@ func (so *SessionOverlay) NotifyActivity() {
 			so.mapped = false
 		}
 	})
+}
+
+// Hide unmaps the banner immediately (e.g. so it is not in a screenshot);
+// the next NotifyActivity shows it again.
+func (so *SessionOverlay) Hide() {
+	if so == nil {
+		return
+	}
+	so.mu.Lock()
+	defer so.mu.Unlock()
+	if so.initialized && so.mapped {
+		_ = xproto.UnmapWindowChecked(so.conn, so.win).Check()
+		so.mapped = false
+		time.Sleep(60 * time.Millisecond) // let the compositor repaint underneath
+	}
 }
 
 // render draws the text and status badge inside the banner
@@ -184,7 +219,7 @@ func (so *SessionOverlay) render() {
 	)
 
 	// 2. Draw text line 1: Warning header
-	title := "[!] CONTROL REMOTO GUI ACTIVO"
+	title := "[!] CONTROL REMOTO ACTIVO (IA)"
 	xproto.ImageText8(
 		so.conn,
 		byte(len(title)),
@@ -195,7 +230,10 @@ func (so *SessionOverlay) render() {
 	)
 
 	// 3. Draw text line 2: Subtitle
-	subtitle := "Sesion activa - Omni Remote"
+	subtitle := "Omni: " + so.label
+	if len(subtitle) > 42 {
+		subtitle = subtitle[:41] + "~"
+	}
 	xproto.ImageText8(
 		so.conn,
 		byte(len(subtitle)),

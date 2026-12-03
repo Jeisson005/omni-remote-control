@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"net/http"
 	"net/url"
 	"strings"
 	"sync"
@@ -35,6 +36,7 @@ type AgentClient struct {
 	conn      *websocket.Conn
 	connMu    sync.Mutex
 	stopChan  chan struct{}
+	monOnce   sync.Once
 }
 
 func NewAgentClient(cfg *config.Config) *AgentClient {
@@ -85,7 +87,11 @@ func (a *AgentClient) connectAndRun(ctx context.Context) error {
 	}
 
 	log.Printf("Connecting to server at %s ...", u.String())
-	conn, _, err := websocket.DefaultDialer.DialContext(ctx, u.String(), nil)
+	header := http.Header{}
+	if a.cfg.Token != "" {
+		header.Set("Authorization", "Bearer "+a.cfg.Token)
+	}
+	conn, _, err := websocket.DefaultDialer.DialContext(ctx, u.String(), header)
 	if err != nil {
 		return err
 	}
@@ -115,7 +121,7 @@ func (a *AgentClient) connectAndRun(ctx context.Context) error {
 		"version":     a.cfg.AgentVersion,
 		"device_name": a.cfg.DeviceName,
 	})
-	go a.monitor.Start(ctx)
+	a.monOnce.Do(func() { go a.monitor.Start(ctx) })
 
 	// 3. Iniciar temporizadores de heartbeat y telemetría dinámica
 	heartbeatTicker := time.NewTicker(a.cfg.HeartbeatInterval)
@@ -240,6 +246,7 @@ func (a *AgentClient) handleServerMessage(msg *WSMessage) {
 			output = res.Output
 			errMsg = res.Error
 		} else if cmdReq.Type == "shell" {
+			a.overlay.NotifyActivity() // the banner covers every remote command, not only GUI
 			cmdStr, _ := cmdReq.Payload["command"].(string)
 			shellType, _ := cmdReq.Payload["shell"].(string) // "powershell" o "cmd"
 			timeoutSec := 30

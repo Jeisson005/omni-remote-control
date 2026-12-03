@@ -86,8 +86,12 @@ object ShizukuManager {
         }
 
         return try {
-            @Suppress("DEPRECATION")
-            val process = Shizuku.newProcess(arrayOf("sh", "-c", command), null, null)
+            // Shizuku 13 made newProcess private (it recommends a UserService);
+            // for one-shot shell commands the reflective call is the usual way.
+            val newProcess = Shizuku::class.java.getDeclaredMethod(
+                "newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java
+            ).apply { isAccessible = true }
+            val process = newProcess.invoke(null, arrayOf("sh", "-c", command), null, null) as Process
             val stdout = process.inputStream.bufferedReader().use { it.readText() }
             val stderr = process.errorStream.bufferedReader().use { it.readText() }
             val exit = process.waitFor()

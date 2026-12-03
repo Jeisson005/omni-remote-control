@@ -151,6 +151,17 @@ func (d *DB) migrate() error {
 		`ALTER TABLE device_system_info ADD COLUMN IF NOT EXISTS public_ip VARCHAR(64);`,
 		`ALTER TABLE device_system_info ADD COLUMN IF NOT EXISTS uptime_seconds BIGINT;`,
 		`ALTER TABLE device_system_info ADD COLUMN IF NOT EXISTS control_mode VARCHAR(16);`,
+		// One token per enrolled device. Only the SHA-256 of the token is stored;
+		// device_id is bound on the device's first authenticated contact.
+		`CREATE TABLE IF NOT EXISTS device_tokens (
+			id VARCHAR(64) PRIMARY KEY,
+			name VARCHAR(255) NOT NULL,
+			token_hash CHAR(64) NOT NULL UNIQUE,
+			device_id VARCHAR(128),
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			last_used_at TIMESTAMPTZ,
+			revoked_at TIMESTAMPTZ
+		);`,
 	}
 
 	for _, q := range queries {
@@ -257,14 +268,10 @@ func (d *DB) ensureDeviceExists(deviceID string) {
 		platform = "Linux Machine"
 	}
 
-	_ = d.UpsertDevice(&models.Device{
-		ID:       deviceID,
-		Name:     deviceID,
-		Hostname: deviceID,
-		OS:       osType,
-		Platform: platform,
-		Status:   "online",
-	})
+	// Placeholder row for data that arrives before the device registered;
+	// never overwrite what a registration stored.
+	_, _ = d.conn.Exec(`INSERT INTO devices (id, name, hostname, os, platform, status, first_seen_at, last_seen_at)
+		VALUES ($1, $1, $1, $2, $3, 'online', NOW(), NOW()) ON CONFLICT (id) DO NOTHING`, deviceID, osType, platform)
 }
 
 func (d *DB) InsertTelemetry(m *models.TelemetryMetric) error {
@@ -387,8 +394,8 @@ func (d *DB) GetDevices() ([]models.Device, error) {
 		var s models.DeviceSystemInfo
 		var (
 			cpuModel, osVersion, kernelVersion, arch, ip, mac, timezone, agentVer, pubIP, netName, controlMode sql.NullString
-			cpuCores, ramTotal, diskTotal, uptimeSec                                                             sql.NullInt64
-			sysUpdatedAt                                                                                         sql.NullTime
+			cpuCores, ramTotal, diskTotal, uptimeSec                                                           sql.NullInt64
+			sysUpdatedAt                                                                                       sql.NullTime
 		)
 
 		err := rows.Scan(
@@ -444,8 +451,8 @@ func (d *DB) GetDevice(id string) (*models.Device, error) {
 	var s models.DeviceSystemInfo
 	var (
 		cpuModel, osVersion, kernelVersion, arch, ip, mac, timezone, agentVer, pubIP, netName, controlMode sql.NullString
-		cpuCores, ramTotal, diskTotal, uptimeSec                                                             sql.NullInt64
-		sysUpdatedAt                                                                                         sql.NullTime
+		cpuCores, ramTotal, diskTotal, uptimeSec                                                           sql.NullInt64
+		sysUpdatedAt                                                                                       sql.NullTime
 	)
 
 	err := row.Scan(
@@ -508,11 +515,11 @@ func (d *DB) GetTelemetry(deviceID string, limit int) ([]models.TelemetryMetric,
 	for rows.Next() {
 		var m models.TelemetryMetric
 		var (
-			batteryPct                  sql.NullFloat64
-			isCharging                  sql.NullBool
-			networkName, publicIP       sql.NullString
-			uptimeSec                   sql.NullInt64
-			windowsJSON, procJSON       []byte
+			batteryPct            sql.NullFloat64
+			isCharging            sql.NullBool
+			networkName, publicIP sql.NullString
+			uptimeSec             sql.NullInt64
+			windowsJSON, procJSON []byte
 		)
 
 		err := rows.Scan(
@@ -669,8 +676,8 @@ func (d *DB) GetNotifications(deviceID string, limit int) ([]models.Notification
 		var n models.NotificationRecord
 		var (
 			appName, title, text, subText, category sql.NullString
-			actionsJSON                            []byte
-			postedAt                               sql.NullTime
+			actionsJSON                             []byte
+			postedAt                                sql.NullTime
 		)
 		if err := rows.Scan(
 			&n.ID, &n.DeviceID, &n.ExternalID, &n.PackageName, &appName, &title, &text, &subText,

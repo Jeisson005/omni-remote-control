@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"net/http"
 	"net/url"
 	"strings"
 	"sync"
@@ -35,6 +36,7 @@ type AgentClient struct {
 	conn      *websocket.Conn
 	connMu    sync.Mutex
 	stopChan  chan struct{}
+	monOnce   sync.Once
 }
 
 func NewAgentClient(cfg *config.Config) *AgentClient {
@@ -85,8 +87,20 @@ func (a *AgentClient) connectAndRun(ctx context.Context) error {
 	}
 
 	log.Printf("Connecting to server at %s ...", u.String())
-	conn, _, err := websocket.DefaultDialer.DialContext(ctx, u.String(), nil)
+	header := http.Header{}
+	if a.cfg.Token != "" {
+		header.Set("Authorization", "Bearer "+a.cfg.Token)
+	}
+	conn, resp, err := websocket.DefaultDialer.DialContext(ctx, u.String(), header)
 	if err != nil {
+		if resp != nil && resp.StatusCode == http.StatusUnauthorized {
+			log.Printf("Server rejected the device token (401): check OMNI_TOKEN")
+			// Back off: a revoked/missing token will not fix itself in 3 s.
+			select {
+			case <-time.After(60 * time.Second):
+			case <-ctx.Done():
+			}
+		}
 		return err
 	}
 
@@ -115,7 +129,7 @@ func (a *AgentClient) connectAndRun(ctx context.Context) error {
 		"version":     a.cfg.AgentVersion,
 		"device_name": a.cfg.DeviceName,
 	})
-	go a.monitor.Start(ctx)
+	a.monOnce.Do(func() { go a.monitor.Start(ctx) })
 
 	// 3. Start heartbeat & dynamic metrics tickers
 	heartbeatTicker := time.NewTicker(a.cfg.HeartbeatInterval)
@@ -134,6 +148,14 @@ func (a *AgentClient) connectAndRun(ctx context.Context) error {
 			_, message, err := conn.ReadMessage()
 			if err != nil {
 				log.Printf("Read error from server: %v", err)
+				if websocket.IsCloseError(err, websocket.ClosePolicyViolation) {
+					// Token bound to another device: retrying fast will not help.
+					log.Printf("Server refused this device's token; retrying in 60 s")
+					select {
+					case <-time.After(60 * time.Second):
+					case <-ctx.Done():
+					}
+				}
 				return
 			}
 
@@ -231,11 +253,19 @@ func (a *AgentClient) handleServerMessage(msg *WSMessage) {
 
 		var res *executor.ExecutionResult
 		if strings.HasPrefix(cmdReq.Type, "gui_") {
-			a.overlay.NotifyActivity()
 			action := strings.TrimPrefix(cmdReq.Type, "gui_")
-			res = a.gui.ExecuteGUIAction(action, cmdReq.Payload)
+			if action == "screenshot" {
+				// Hide the banner during the capture, show it again right after.
+				a.overlay.Hide()
+				res = a.gui.ExecuteGUIAction(action, cmdReq.Payload)
+				a.overlay.NotifyActivity("captura de pantalla")
+			} else {
+				a.overlay.NotifyActivity("GUI " + action)
+				res = a.gui.ExecuteGUIAction(action, cmdReq.Payload)
+			}
 		} else if cmdReq.Type == "shell" {
 			cmdStr, _ := cmdReq.Payload["command"].(string)
+			a.overlay.NotifyActivity("terminal: " + asciiLabel(cmdStr))
 			timeoutSec := 30
 			if t, ok := cmdReq.Payload["timeout"].(float64); ok && t > 0 {
 				timeoutSec = int(t)
@@ -289,6 +319,23 @@ func (a *AgentClient) handleServerMessage(msg *WSMessage) {
 	}
 }
 
+// asciiLabel keeps the banner text drawable with the X11 core font.
+func asciiLabel(s string) string {
+	out := make([]rune, 0, len(s))
+	for _, r := range s {
+		switch {
+		case r == '\n' || r == '\t':
+			out = append(out, ' ')
+		case r >= 32 && r < 127:
+			out = append(out, r)
+		}
+		if len(out) >= 60 {
+			break
+		}
+	}
+	return string(out)
+}
+
 func (a *AgentClient) sendWSMessage(msg *WSMessage) error {
 	a.connMu.Lock()
 	defer a.connMu.Unlock()
@@ -302,7 +349,7 @@ func (a *AgentClient) sendWSMessage(msg *WSMessage) error {
 		return err
 	}
 
-	a.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	a.conn.SetWriteDeadline(time.Now().Add(30 * time.Second)) // screenshots can be several MB
 	return a.conn.WriteMessage(websocket.TextMessage, data)
 }
 

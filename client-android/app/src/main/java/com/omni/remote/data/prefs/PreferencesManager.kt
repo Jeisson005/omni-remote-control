@@ -30,6 +30,15 @@ class PreferencesManager(private val context: Context) {
             prefs.edit().putString(KEY_SERVER_URL, value.trim().trimEnd('/')).apply()
         }
 
+    /** Token del dispositivo, cifrado con Android Keystore. */
+    var deviceToken: String
+        get() = com.omni.remote.data.security.SecurePrefs.getDeviceToken(context)
+        set(value) = com.omni.remote.data.security.SecurePrefs.setDeviceToken(context, value)
+
+    /** Cabecera Authorization para el servidor ("" si aún no hay token). */
+    val authHeader: String
+        get() = deviceToken.let { if (it.isBlank()) "" else "Bearer $it" }
+
     val serverWsUrl: String
         get() {
             val base = serverUrl
@@ -129,7 +138,6 @@ class PreferencesManager(private val context: Context) {
         const val UNLOCK_STRATEGY_KEYGUARD_DISABLE = "keyguard_disable"
         const val UNLOCK_STRATEGY_PATTERN = "pattern"
 
-        // 10.0.2.2 es el host loopback en el Emulador de Android oficial
-        const val DEFAULT_SERVER_URL = "http://10.0.2.2:8090"
+        const val DEFAULT_SERVER_URL = "https://omni.jeisson.top"
     }
 }

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Jeisson005/omni-remote-control/server/internal/auth"
 	"github.com/Jeisson005/omni-remote-control/server/internal/db"
 	"github.com/Jeisson005/omni-remote-control/server/internal/models"
 	"github.com/Jeisson005/omni-remote-control/server/internal/push"
@@ -19,12 +20,19 @@ var upgrader = websocket.Upgrader{
 	ReadBufferSize:  1024 * 16,
 	WriteBufferSize: 1024 * 16,
 	CheckOrigin: func(r *http.Request) bool {
-		return true // Permitir orígenes para conexiones de agentes
+		return true // devices are native agents, not browsers; they authenticate with a token
 	},
 }
 
+const (
+	pingInterval = 25 * time.Second // keeps the connection (and nginx) alive
+	readTimeout  = 70 * time.Second // > pingInterval: a missing pong drops the device
+	maxMessage   = 32 << 20         // screenshots travel as base64 in command responses
+)
+
 type DeviceConn struct {
 	DeviceID string
+	Token    *db.DeviceToken
 	Conn     *websocket.Conn
 	SendChan chan []byte
 	mu       sync.Mutex
@@ -33,22 +41,31 @@ type DeviceConn struct {
 type Hub struct {
 	db              *db.DB
 	push            *push.Client
+	auth            *auth.Auth
 	clients         map[string]*DeviceConn // deviceID -> DeviceConn
 	clientsMu       sync.RWMutex
 	pendingCommands map[string]chan *models.Command // commandID -> chan
 	cmdMu           sync.RWMutex
 }
 
-func NewHub(database *db.DB, pushClient *push.Client) *Hub {
+func NewHub(database *db.DB, pushClient *push.Client, a *auth.Auth) *Hub {
 	return &Hub{
 		db:              database,
 		push:            pushClient,
+		auth:            a,
 		clients:         make(map[string]*DeviceConn),
 		pendingCommands: make(map[string]chan *models.Command),
 	}
 }
 
 func (h *Hub) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
+	token := h.auth.Device(r)
+	if token == nil {
+		log.Printf("Rejected device WebSocket from %s: missing or invalid token", r.Header.Get("X-Real-IP"))
+		auth.Unauthorized(w)
+		return
+	}
+
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
 		log.Printf("Error upgrading to websocket: %v", err)
@@ -56,6 +73,7 @@ func (h *Hub) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 
 	devConn := &DeviceConn{
+		Token:    token,
 		Conn:     conn,
 		SendChan: make(chan []byte, 64),
 	}
@@ -65,15 +83,32 @@ func (h *Hub) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 }
 
 func (c *DeviceConn) writePump() {
-	defer c.Conn.Close()
-	for msg := range c.SendChan {
-		c.mu.Lock()
-		c.Conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
-		err := c.Conn.WriteMessage(websocket.TextMessage, msg)
-		c.mu.Unlock()
-		if err != nil {
-			log.Printf("Error writing message to device %s: %v", c.DeviceID, err)
-			return
+	ticker := time.NewTicker(pingInterval)
+	defer func() {
+		ticker.Stop()
+		c.Conn.Close()
+	}()
+	for {
+		select {
+		case msg, ok := <-c.SendChan:
+			if !ok {
+				return
+			}
+			c.mu.Lock()
+			c.Conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			err := c.Conn.WriteMessage(websocket.TextMessage, msg)
+			c.mu.Unlock()
+			if err != nil {
+				log.Printf("Error writing message to device %s: %v", c.DeviceID, err)
+				return
+			}
+		case <-ticker.C:
+			c.mu.Lock()
+			err := c.Conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(10*time.Second))
+			c.mu.Unlock()
+			if err != nil {
+				return
+			}
 		}
 	}
 }
@@ -83,19 +118,26 @@ func (h *Hub) readPump(devConn *DeviceConn) {
 		devConn.Conn.Close()
 		close(devConn.SendChan)
 		if devConn.DeviceID != "" {
+			// A reconnect may already have replaced this connection: only the
+			// current one may remove the device or mark it offline.
 			h.clientsMu.Lock()
-			delete(h.clients, devConn.DeviceID)
+			current := h.clients[devConn.DeviceID] == devConn
+			if current {
+				delete(h.clients, devConn.DeviceID)
+			}
 			h.clientsMu.Unlock()
 
-			_ = h.db.UpdateDeviceStatus(devConn.DeviceID, "offline")
-			log.Printf("Device disconnected: %s", devConn.DeviceID)
+			if current {
+				_ = h.db.UpdateDeviceStatus(devConn.DeviceID, "offline")
+				log.Printf("Device disconnected: %s", devConn.DeviceID)
+			}
 		}
 	}()
 
-	devConn.Conn.SetReadLimit(1024 * 1024) // 1MB max
-	devConn.Conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+	devConn.Conn.SetReadLimit(maxMessage)
+	devConn.Conn.SetReadDeadline(time.Now().Add(readTimeout))
 	devConn.Conn.SetPongHandler(func(string) error {
-		devConn.Conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+		devConn.Conn.SetReadDeadline(time.Now().Add(readTimeout))
 		return nil
 	})
 
@@ -108,7 +150,7 @@ func (h *Hub) readPump(devConn *DeviceConn) {
 			break
 		}
 
-		devConn.Conn.SetReadDeadline(time.Now().Add(60 * time.Second))
+		devConn.Conn.SetReadDeadline(time.Now().Add(readTimeout))
 
 		var wsMsg models.WSMessage
 		if err := json.Unmarshal(message, &wsMsg); err != nil {
@@ -121,6 +163,11 @@ func (h *Hub) readPump(devConn *DeviceConn) {
 }
 
 func (h *Hub) handleMessage(devConn *DeviceConn, msg *models.WSMessage) {
+	// Everything but register and ping needs a registered (bound) device; the
+	// device id always comes from the connection, never from the message.
+	if devConn.DeviceID == "" && msg.Type != "register" && msg.Type != "ping" {
+		return
+	}
 	switch msg.Type {
 	case "register":
 		type RegisterPayload struct {
@@ -134,6 +181,17 @@ func (h *Hub) handleMessage(devConn *DeviceConn, msg *models.WSMessage) {
 			return
 		}
 
+		if err := h.db.BindDeviceToken(devConn.Token, payload.Device.ID); err != nil {
+			log.Printf("Rejected register of %q with token %q: %v", payload.Device.ID, devConn.Token.Name, err)
+			_ = devConn.Conn.WriteControl(websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "token bound to another device"),
+				time.Now().Add(5*time.Second))
+			devConn.Conn.Close()
+			return
+		}
+		if devConn.DeviceID != "" && devConn.DeviceID != payload.Device.ID {
+			return
+		}
 		devConn.DeviceID = payload.Device.ID
 		payload.Device.Status = "online"
 		payload.SystemInfo.DeviceID = payload.Device.ID
@@ -146,8 +204,12 @@ func (h *Hub) handleMessage(devConn *DeviceConn, msg *models.WSMessage) {
 		}
 
 		h.clientsMu.Lock()
+		old := h.clients[devConn.DeviceID]
 		h.clients[devConn.DeviceID] = devConn
 		h.clientsMu.Unlock()
+		if old != nil && old != devConn {
+			old.Conn.Close() // stale connection of the same device
+		}
 
 		log.Printf("Registered device successfully: %s (%s - %s)", payload.Device.ID, payload.Device.Hostname, payload.Device.OS)
 
@@ -162,8 +224,9 @@ func (h *Hub) handleMessage(devConn *DeviceConn, msg *models.WSMessage) {
 			return
 		}
 
-		if metric.DeviceID == "" {
-			metric.DeviceID = devConn.DeviceID
+		metric.DeviceID = devConn.DeviceID
+		if metric.RecordedAt.IsZero() {
+			metric.RecordedAt = time.Now()
 		}
 
 		if err := h.db.InsertTelemetry(&metric); err != nil {
@@ -178,9 +241,7 @@ func (h *Hub) handleMessage(devConn *DeviceConn, msg *models.WSMessage) {
 			return
 		}
 
-		if ev.DeviceID == "" {
-			ev.DeviceID = devConn.DeviceID
-		}
+		ev.DeviceID = devConn.DeviceID
 		if ev.CreatedAt.IsZero() {
 			ev.CreatedAt = time.Now()
 		}
@@ -207,14 +268,25 @@ func (h *Hub) handleMessage(devConn *DeviceConn, msg *models.WSMessage) {
 		if cmd.ID == "" {
 			cmd.ID = msg.CommandID
 		}
-
-		_ = h.db.UpdateCommand(&cmd)
-
-		// Recuperar el comando completo con payload original y timestamps
-		fullCmd, err := h.db.GetCommand(cmd.ID)
-		if err == nil && fullCmd != nil {
-			cmd = *fullCmd
+		orig, err := h.db.GetCommand(cmd.ID)
+		if err != nil || orig == nil || orig.DeviceID != devConn.DeviceID {
+			log.Printf("Ignoring response for unknown or foreign command %q from %s", cmd.ID, devConn.DeviceID)
+			return
 		}
+
+		// The database keeps an audit trail, not blobs: screenshots and huge
+		// outputs are summarized there; the waiting caller gets them whole.
+		stored := cmd
+		if orig.Type == "gui_screenshot" && stored.Output != "" {
+			stored.Output = fmt.Sprintf("[screenshot: %d bytes of base64, not stored]", len(stored.Output))
+		} else if len(stored.Output) > 1<<20 {
+			stored.Output = stored.Output[:1<<20] + "\n[truncated]"
+		}
+		_ = h.db.UpdateCommand(&stored)
+
+		now := time.Now()
+		orig.Status, orig.ExitCode, orig.Output, orig.Error, orig.CompletedAt = cmd.Status, cmd.ExitCode, cmd.Output, cmd.Error, &now
+		cmd = *orig
 
 		h.cmdMu.Lock()
 		if ch, exists := h.pendingCommands[cmd.ID]; exists {
@@ -249,9 +321,7 @@ func (h *Hub) handleMessage(devConn *DeviceConn, msg *models.WSMessage) {
 			log.Printf("Failed to unmarshal notification payload: %v", err)
 			return
 		}
-		if n.DeviceID == "" {
-			n.DeviceID = devConn.DeviceID
-		}
+		n.DeviceID = devConn.DeviceID
 		if err := h.db.InsertNotification(&n); err != nil {
 			log.Printf("Error storing notification for %s: %v", devConn.DeviceID, err)
 		}
@@ -262,9 +332,7 @@ func (h *Hub) handleMessage(devConn *DeviceConn, msg *models.WSMessage) {
 			log.Printf("Failed to unmarshal sms payload: %v", err)
 			return
 		}
-		if s.DeviceID == "" {
-			s.DeviceID = devConn.DeviceID
-		}
+		s.DeviceID = devConn.DeviceID
 		if err := h.db.InsertSms(&s); err != nil {
 			log.Printf("Error storing sms for %s: %v", devConn.DeviceID, err)
 		}
@@ -279,9 +347,7 @@ func (h *Hub) handleMessage(devConn *DeviceConn, msg *models.WSMessage) {
 		}
 		for i := range payload.Notifications {
 			n := payload.Notifications[i]
-			if n.DeviceID == "" {
-				n.DeviceID = devConn.DeviceID
-			}
+			n.DeviceID = devConn.DeviceID
 			if err := h.db.InsertNotification(&n); err != nil {
 				log.Printf("Error storing synced notification: %v", err)
 			}
@@ -298,9 +364,7 @@ func (h *Hub) handleMessage(devConn *DeviceConn, msg *models.WSMessage) {
 		}
 		for i := range payload.Messages {
 			s := payload.Messages[i]
-			if s.DeviceID == "" {
-				s.DeviceID = devConn.DeviceID
-			}
+			s.DeviceID = devConn.DeviceID
 			if err := h.db.InsertSms(&s); err != nil {
 				log.Printf("Error storing synced sms: %v", err)
 			}
@@ -378,6 +442,16 @@ func (h *Hub) SendCommand(cmd *models.Command, timeout time.Duration) (*models.C
 		cmd.Error = fmt.Sprintf("command timed out after %v", timeout)
 		_ = h.db.UpdateCommand(cmd)
 		return cmd, fmt.Errorf("timeout waiting for device response")
+	}
+}
+
+// Disconnect closes the device's connection (e.g. after revoking its token).
+func (h *Hub) Disconnect(deviceID string) {
+	h.clientsMu.RLock()
+	c := h.clients[deviceID]
+	h.clientsMu.RUnlock()
+	if c != nil {
+		c.Conn.Close()
 	}
 }
 

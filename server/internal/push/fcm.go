@@ -37,10 +37,10 @@ import (
 )
 
 type serviceAccount struct {
-	ProjectID  string `json:"project_id"`
-	PrivateKey string `json:"private_key"`
+	ProjectID   string `json:"project_id"`
+	PrivateKey  string `json:"private_key"`
 	ClientEmail string `json:"client_email"`
-	TokenURI   string `json:"token_uri"`
+	TokenURI    string `json:"token_uri"`
 }
 
 type Client struct {

@@ -15,6 +15,43 @@ Sistema centralizado de alto rendimiento para el control, automatización progra
 
 ---
 
+## 🔐 Seguridad, despliegue y dispositivos
+
+Hay dos credenciales, ambas como `Authorization: Bearer <secreto>`:
+
+| Credencial | Quién la usa | Para qué |
+|---|---|---|
+| **Llave de administrador** `OMNI_ADMIN_KEY` (`oak_…`, en `.env`) | personas, scripts y agentes de IA | API REST (`/api/v1/…`) y MCP (`/mcp`) |
+| **Token de dispositivo** (`odt_…`, uno por equipo) | el agente instalado en cada equipo | WebSocket `/ws/devices` y la ingesta HTTP de Android (telemetría, notificaciones, SMS) |
+
+- Un token se **ata al primer equipo** que lo usa: no sirve para hacerse pasar por otro, y el servidor siempre toma el `device_id` de la conexión, no del mensaje. Revocarlo desconecta el equipo al instante.
+- En la base solo se guarda el SHA-256 de cada token. Sin credenciales solo responde `/health`.
+- Las capturas no se guardan en la base (solo un resumen en el historial de comandos).
+- El control es **desatendido**: no pide aprobación, pero en Linux y Windows aparece un aviso rojo "CONTROL REMOTO ACTIVO (IA)" siempre encima, con lo que se está haciendo, mientras haya comandos (se oculta 15 s después del último).
+- Los agentes de Linux y Windows corren **como el usuario de la sesión** (no root/SYSTEM): la terminal tiene sus permisos y la GUI funciona en su escritorio.
+
+### Servidor (VPS)
+
+```bash
+./scripts/install_server.sh        # .env con secretos aleatorios, build, arranque, health
+./scripts/enroll.sh laptop         # token para un equipo nuevo (se muestra una sola vez)
+./scripts/enroll.sh --list         # tokens y a qué equipo quedó atado cada uno
+./scripts/enroll.sh --revoke <id>  # revoca y desconecta
+```
+
+- Escucha solo en `127.0.0.1:8097`; nginx lo publica como `https://omni.<dominio>` con `location ~ ^/(ws/devices|api/|mcp)` (WebSocket + streaming, `proxy_read_timeout 900s`, `proxy_buffering off`, límite de peticiones) y `location / { return 404; }`.
+- PostgreSQL no publica puertos; `vps-tools/backup` la respalda cada noche (detecta el contenedor solo).
+
+### Conectar un agente de IA (MCP)
+
+MCP Streamable HTTP en `https://omni.<dominio>/mcp` (en el servidor: `http://127.0.0.1:8097/mcp`), cabecera `Authorization: Bearer <OMNI_ADMIN_KEY>`. Herramientas: `list_devices`, `execute_shell_command`, `control_gui`, `get_device_screenshot` (devuelve la imagen; reducida a 1600 px de ancho por defecto, con recorte opcional y el factor para convertir coordenadas), `get_device_telemetry`, `get_device_events` y las de Android. El servidor envía instrucciones de uso (capturar antes de hacer clic, no hacer acciones destructivas sin pedido, etc.).
+
+```bash
+claude mcp add --transport http --scope user omni https://omni.jeisson.top/mcp --header "Authorization: Bearer $OMNI_ADMIN_KEY"
+```
+
+---
+
 ## 📊 Estrategia de Telemetría
 
 Para garantizar un monitoreo integral sin saturar la red ni la base de datos, la telemetría se divide en dos niveles:
@@ -126,58 +163,58 @@ omni-remote-control/
 
 ---
 
-## 🚀 Inicio Rápido con Docker
-
-Para levantar el servidor, la base de datos PostgreSQL y un cliente Linux de prueba con entorno gráfico simulado (Xvfb + Openbox):
+## 🚀 Prueba local con Docker
 
 ```bash
-docker compose up -d --build
-```
-
-### Verificar estado de los contenedores:
-
-```bash
-docker compose ps
-docker compose logs -f server
+./scripts/install_server.sh                         # servidor + PostgreSQL (necesita la red de nginx: NGINX_NETWORK)
+OMNI_TEST_TOKEN=$(./scripts/enroll.sh xvfb | awk '/^token:/{print $2}') \
+  docker compose --profile test up -d --build client-linux   # agente en un escritorio virtual (Xvfb)
 ```
 
 ---
 
 ## 🌐 Endpoints de la API REST
 
+Todas las llamadas llevan la llave de administrador:
+
+```bash
+OMNI=https://omni.jeisson.top   # o http://127.0.0.1:8097 en el servidor
+AUTH="Authorization: Bearer $OMNI_ADMIN_KEY"
+```
+
 ### 1. Listar Dispositivos Registrados
 ```bash
-curl -s http://localhost:8090/api/v1/devices | python3 -m json.tool
+curl -s -H "$AUTH" $OMNI/api/v1/devices | python3 -m json.tool
 ```
 
 ### 2. Consultar Telemetría de un Dispositivo
 
 * **Historial almacenado en Base de Datos:**
 ```bash
-curl -s "http://localhost:8090/api/v1/devices/<DEVICE_ID>/telemetry?limit=5" | python3 -m json.tool
+curl -s -H "$AUTH" "$OMNI/api/v1/devices/<DEVICE_ID>/telemetry?limit=5" | python3 -m json.tool
 ```
 
 * **Telemetría EN VIVO a demanda (recolectada al instante y guardada en BD):**
 ```bash
 # Vía parámetro ?live=true
-curl -s "http://localhost:8090/api/v1/devices/<DEVICE_ID>/telemetry?live=true" | python3 -m json.tool
+curl -s -H "$AUTH" "$OMNI/api/v1/devices/<DEVICE_ID>/telemetry?live=true" | python3 -m json.tool
 
 # O directamente vía subruta /telemetry/live
-curl -s "http://localhost:8090/api/v1/devices/<DEVICE_ID>/telemetry/live" | python3 -m json.tool
+curl -s -H "$AUTH" "$OMNI/api/v1/devices/<DEVICE_ID>/telemetry/live" | python3 -m json.tool
 ```
 
 ### 3. Consultar Eventos de Telemetría y Ciclo de Vida
 ```bash
 # Listar últimos eventos (arranque, apagado, red, batería)
-curl -s "http://localhost:8090/api/v1/devices/<DEVICE_ID>/events" | python3 -m json.tool
+curl -s -H "$AUTH" "$OMNI/api/v1/devices/<DEVICE_ID>/events" | python3 -m json.tool
 
 # Filtrar por tipo de evento
-curl -s "http://localhost:8090/api/v1/devices/<DEVICE_ID>/events?type=client_started" | python3 -m json.tool
+curl -s -H "$AUTH" "$OMNI/api/v1/devices/<DEVICE_ID>/events?type=client_started" | python3 -m json.tool
 ```
 
 ### 4. Ingesta Directa de Telemetría vía HTTP (Android WorkManager)
 ```bash
-curl -s -X POST http://localhost:8090/api/v1/telemetry \
+curl -s -X POST -H "$AUTH" $OMNI/api/v1/telemetry \
   -H "Content-Type: application/json" \
   -d '{
     "device_id": "android-mi-dispositivo",
@@ -195,7 +232,7 @@ curl -s -X POST http://localhost:8090/api/v1/telemetry \
 
 ### 5. Ejecutar Comando en Terminal Remota
 ```bash
-curl -s -X POST "http://localhost:8090/api/v1/devices/<DEVICE_ID>/commands" \
+curl -s -X POST -H "$AUTH" "$OMNI/api/v1/devices/<DEVICE_ID>/commands" \
   -H "Content-Type: application/json" \
   -d '{
     "type": "shell",
@@ -209,7 +246,7 @@ curl -s -X POST "http://localhost:8090/api/v1/devices/<DEVICE_ID>/commands" \
 
 * **Listar ventanas visibles:**
 ```bash
-curl -s -X POST "http://localhost:8090/api/v1/devices/<DEVICE_ID>/commands" \
+curl -s -X POST -H "$AUTH" "$OMNI/api/v1/devices/<DEVICE_ID>/commands" \
   -H "Content-Type: application/json" \
   -d '{
     "type": "gui_window",
@@ -219,7 +256,7 @@ curl -s -X POST "http://localhost:8090/api/v1/devices/<DEVICE_ID>/commands" \
 
 * **Mover cursor y hacer clic:**
 ```bash
-curl -s -X POST "http://localhost:8090/api/v1/devices/<DEVICE_ID>/commands" \
+curl -s -X POST -H "$AUTH" "$OMNI/api/v1/devices/<DEVICE_ID>/commands" \
   -H "Content-Type: application/json" \
   -d '{
     "type": "gui_click",
@@ -229,7 +266,7 @@ curl -s -X POST "http://localhost:8090/api/v1/devices/<DEVICE_ID>/commands" \
 
 * **Tipear texto en la ventana activa:**
 ```bash
-curl -s -X POST "http://localhost:8090/api/v1/devices/<DEVICE_ID>/commands" \
+curl -s -X POST -H "$AUTH" "$OMNI/api/v1/devices/<DEVICE_ID>/commands" \
   -H "Content-Type: application/json" \
   -d '{
     "type": "gui_type",
@@ -243,12 +280,12 @@ Obtén una captura en tiempo real de la pantalla del cliente (Linux, Windows o A
 
 * **Descargar o ver imagen PNG directamente:**
 ```bash
-curl -s "http://localhost:8090/api/v1/devices/<DEVICE_ID>/screenshot" -o pantalla.png
+curl -s -H "$AUTH" "$OMNI/api/v1/devices/<DEVICE_ID>/screenshot" -o pantalla.png
 ```
 
 * **Vía comando genérico (retorna base64):**
 ```bash
-curl -s -X POST "http://localhost:8090/api/v1/devices/<DEVICE_ID>/commands" \
+curl -s -X POST -H "$AUTH" "$OMNI/api/v1/devices/<DEVICE_ID>/commands" \
   -H "Content-Type: application/json" \
   -d '{ "type": "gui_screenshot" }' | python3 -m json.tool
 ```
@@ -259,16 +296,16 @@ Consulta las notificaciones capturadas de otras apps (WhatsApp, correo, bancos, 
 
 ```bash
 # Historial almacenado en base de datos
-curl -s "http://localhost:8090/api/v1/devices/<DEVICE_ID>/notifications?limit=50" | python3 -m json.tool
+curl -s -H "$AUTH" "$OMNI/api/v1/devices/<DEVICE_ID>/notifications?limit=50" | python3 -m json.tool
 
 # Lectura EN VIVO (despierta el dispositivo vía FCM y lee las notificaciones activas)
-curl -s "http://localhost:8090/api/v1/devices/<DEVICE_ID>/notifications/live" | python3 -m json.tool
+curl -s -H "$AUTH" "$OMNI/api/v1/devices/<DEVICE_ID>/notifications/live" | python3 -m json.tool
 ```
 
 Ejecutar un botón de acción de una notificación (por ejemplo "Responder" o "Marcar como leído"):
 
 ```bash
-curl -s -X POST "http://localhost:8090/api/v1/devices/<DEVICE_ID>/notifications/action" \
+curl -s -X POST -H "$AUTH" "$OMNI/api/v1/devices/<DEVICE_ID>/notifications/action" \
   -H "Content-Type: application/json" \
   -d '{
     "key": "<NOTIFICATION_KEY (campo external_id)>",
@@ -281,13 +318,13 @@ curl -s -X POST "http://localhost:8090/api/v1/devices/<DEVICE_ID>/notifications/
 
 ```bash
 # SMS entrantes reenviados por el BroadcastReceiver (historial en BD)
-curl -s "http://localhost:8090/api/v1/devices/<DEVICE_ID>/sms?limit=50" | python3 -m json.tool
+curl -s -H "$AUTH" "$OMNI/api/v1/devices/<DEVICE_ID>/sms?limit=50" | python3 -m json.tool
 
 # Lectura EN VIVO de la bandeja de entrada (READ_SMS, despierta vía FCM)
-curl -s "http://localhost:8090/api/v1/devices/<DEVICE_ID>/sms/live" | python3 -m json.tool
+curl -s -H "$AUTH" "$OMNI/api/v1/devices/<DEVICE_ID>/sms/live" | python3 -m json.tool
 
 # Enviar un SMS desde el dispositivo remoto (SEND_SMS)
-curl -s -X POST "http://localhost:8090/api/v1/devices/<DEVICE_ID>/sms" \
+curl -s -X POST -H "$AUTH" "$OMNI/api/v1/devices/<DEVICE_ID>/sms" \
   -H "Content-Type: application/json" \
   -d '{ "address": "+573001234567", "body": "Hola desde Omni Remote" }' | python3 -m json.tool
 ```
@@ -297,7 +334,7 @@ curl -s -X POST "http://localhost:8090/api/v1/devices/<DEVICE_ID>/sms" \
 Los clientes Android reenvían automáticamente los eventos capturados aunque no haya sesión WebSocket activa:
 
 ```bash
-curl -s -X POST http://localhost:8090/api/v1/notifications \
+curl -s -X POST -H "$AUTH" $OMNI/api/v1/notifications \
   -H "Content-Type: application/json" \
   -d '{
     "device_id": "android-mi-dispositivo",
@@ -310,7 +347,7 @@ curl -s -X POST http://localhost:8090/api/v1/notifications \
     "received_at": "2026-09-16T12:00:01.000Z"
   }' | python3 -m json.tool
 
-curl -s -X POST http://localhost:8090/api/v1/sms \
+curl -s -X POST -H "$AUTH" $OMNI/api/v1/sms \
   -H "Content-Type: application/json" \
   -d '{
     "device_id": "android-mi-dispositivo",
@@ -327,26 +364,26 @@ curl -s -X POST http://localhost:8090/api/v1/sms \
 
 ```bash
 # Consultar el estado de bloqueo/capacidades de un dispositivo
-curl -s -X POST "http://localhost:8090/api/v1/devices/<DEVICE_ID>/commands" \
+curl -s -X POST -H "$AUTH" "$OMNI/api/v1/devices/<DEVICE_ID>/commands" \
   -H "Content-Type: application/json" \
   -d '{ "type": "get_lock_state" }' | python3 -m json.tool
 
 # Despertar / desbloquear / bloquear la pantalla
-curl -s -X POST "http://localhost:8090/api/v1/devices/<DEVICE_ID>/wake"
-curl -s -X POST "http://localhost:8090/api/v1/devices/<DEVICE_ID>/unlock"
-curl -s -X POST "http://localhost:8090/api/v1/devices/<DEVICE_ID>/lock"
+curl -s -X POST -H "$AUTH" "$OMNI/api/v1/devices/<DEVICE_ID>/wake"
+curl -s -X POST -H "$AUTH" "$OMNI/api/v1/devices/<DEVICE_ID>/unlock"
+curl -s -X POST -H "$AUTH" "$OMNI/api/v1/devices/<DEVICE_ID>/lock"
 
 # Cambiar el modo de control (auto/consent) — requiere allow_remote_mode_change en el dispositivo
-curl -s -X POST "http://localhost:8090/api/v1/devices/<DEVICE_ID>/mode" \
+curl -s -X POST -H "$AUTH" "$OMNI/api/v1/devices/<DEVICE_ID>/mode" \
   -H "Content-Type: application/json" -d '{ "mode": "auto" }'
 
 # Conceder/revocar un permiso peligroso de forma silenciosa vía Shizuku
-curl -s -X POST "http://localhost:8090/api/v1/devices/<DEVICE_ID>/permissions" \
+curl -s -X POST -H "$AUTH" "$OMNI/api/v1/devices/<DEVICE_ID>/permissions" \
   -H "Content-Type: application/json" \
   -d '{ "package": "com.example.app", "permission": "android.permission.CAMERA", "grant": true }'
 
 # Registrar token FCM desde el dispositivo (lo hace el agente automáticamente)
-curl -s -X POST "http://localhost:8090/api/v1/devices/<DEVICE_ID>/fcm-token" \
+curl -s -X POST -H "$AUTH" "$OMNI/api/v1/devices/<DEVICE_ID>/fcm-token" \
   -H "Content-Type: application/json" -d '{ "token": "<FCM_TOKEN>" }'
 ```
 
@@ -370,67 +407,26 @@ curl -s -X POST "http://localhost:8090/api/v1/devices/<DEVICE_ID>/fcm-token" \
 
 ## 🤖 Integración con Model Context Protocol (MCP)
 
-El servidor expone herramientas para agentes de Inteligencia Artificial (Claude, Antigravity, Cursor, etc.):
+El servidor es un servidor MCP real (Streamable HTTP, SDK oficial de Go) en `/mcp`; ver *Conectar un agente de IA* arriba. Para scripts sin cliente MCP siguen las mismas herramientas por REST:
 
-- `GET /api/v1/mcp/tools`: Lista las herramientas disponibles (`list_devices`, `get_device_telemetry`, `get_device_events`, `execute_shell_command`, `control_gui`, `get_device_screenshot`, `get_device_notifications`, `get_device_sms`, `send_device_sms`, `notification_action`, `unlock_device`, `lock_device`, `wake_device`, `grant_device_permission`, `set_device_control_mode`).
-- `POST /api/v1/mcp/tools/call`: Ejecución directa de herramientas por parte de agentes IA.
-
-Ejemplo de llamada MCP (Consultar eventos de dispositivo):
 ```bash
-curl -s -X POST http://localhost:8090/api/v1/mcp/tools/call \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "get_device_events",
-    "arguments": {
-      "device_id": "<DEVICE_ID>",
-      "limit": 10
-    }
-  }' | python3 -m json.tool
-```
-
-Ejemplo de llamada MCP (Ejecución remota de comandos):
-```bash
-curl -s -X POST http://localhost:8090/api/v1/mcp/tools/call \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "execute_shell_command",
-    "arguments": {
-      "device_id": "<DEVICE_ID>",
-      "command": "free -h"
-    }
-  }' | python3 -m json.tool
-```
-
-Ejemplo de llamada MCP (Telemetría en vivo a demanda):
-```bash
-curl -s -X POST http://localhost:8090/api/v1/mcp/tools/call \
-  -H "Content-Type: application/json" \
-  -d '{
-    "name": "get_device_telemetry",
-    "arguments": {
-      "device_id": "<DEVICE_ID>",
-      "live": true
-    }
-  }' | python3 -m json.tool
+curl -s -H "$AUTH" $OMNI/api/v1/mcp/tools | python3 -m json.tool
+curl -s -X POST -H "$AUTH" $OMNI/api/v1/mcp/tools/call -H "Content-Type: application/json" \
+  -d '{"name": "execute_shell_command", "arguments": {"device_id": "<DEVICE_ID>", "command": "free -h"}}'
 ```
 
 ---
 
-## 📦 Instalación del Agente en Linux (Idempotente)
+## 📦 Instalación del Agente en Linux
 
-El script `client-linux/install.sh` instala dependencias, configura el servicio y persiste el identificador del dispositivo:
+Se instala para el **usuario de escritorio** (servicio `systemd --user`), sin root:
 
 ```bash
-sudo OMNI_SERVER_URL="ws://<IP_SERVIDOR>:8090/ws/devices" ./client-linux/install.sh
+OMNI_TOKEN=odt_... ./client-linux/install.sh      # token de scripts/enroll.sh
+journalctl --user -u omni-agent -f                 # logs
 ```
 
-El instalador:
-1. Detecta automáticamente el gestor de paquetes de la distribución.
-2. Instala utilidades necesarias (`xdotool`, `wmctrl`, `procps`, `curl`, `scrot`).
-3. Genera un identificador único y persistente en `/etc/omni-agent/device-id` (a partir de `/etc/machine-id` o DMI UUID).
-4. Configura el archivo `/etc/omni-agent/config.env`.
-5. Compila/instala el binario en `/usr/local/bin/omni-agent`.
-6. Crea, habilita e inicia el servicio persistente `systemd` (`omni-agent.service`) para arranque automático junto con el sistema.
+El instalador guarda la configuración en `~/.config/omni-agent/config.env` (permisos 600), compila el binario (con Go o, si no hay, con Docker) en `~/.local/bin/omni-agent` y crea el servicio de usuario. Requiere X11; para la GUI necesita `xdotool` y `wmctrl` (las capturas se toman directamente del servidor X). La terminal usa `bash -lc` en `$HOME`, con el PATH del perfil del usuario. Corre mientras la sesión está abierta; para que la terminal responda también tras reiniciar sin iniciar sesión: `sudo loginctl enable-linger $USER`.
 
 ---
 
@@ -444,17 +440,16 @@ cd client-windows
 GOOS=windows GOARCH=amd64 go build -ldflags="-w -s" -o omni-agent.exe cmd/agent/main.go
 ```
 
-### 2. Instalación con PowerShell (como Administrador):
+### 2. Instalación con PowerShell (como el usuario, sin administrador):
 ```powershell
-# Ejecutar en PowerShell con permisos de Administrador:
-.\client-windows\install.ps1 -ServerUrl "ws://<IP_SERVIDOR>:8090/ws/devices"
+.\client-windows\install.ps1 -Token odt_...
 ```
 
 El instalador en PowerShell:
-1. Crea los directorios en `C:\Program Files\OmniAgent` y `C:\ProgramData\OmniAgent`.
+1. Usa `%LOCALAPPDATA%\OmniAgent` (binario, `config.env` con la llave legible solo por el usuario, `device-id`).
 2. Genera y guarda un `device-id` único a partir del UUID de la BIOS/Motherboard.
 3. Copia el binario `omni-agent.exe`.
-4. Registra e inicia una Tarea Programada de Windows (`Scheduled Task`) para arranque automático en segundo plano con privilegios máximos del sistema.
+4. Registra e inicia una Tarea Programada que corre al iniciar sesión, en la sesión del usuario y con sus permisos (necesario para controlar su escritorio).
 
 ---
 
@@ -511,9 +506,13 @@ Si FCM no está configurado, el servidor sigue funcionando: las lecturas "live" 
 
 > Nota: para que el cliente Android reciba los push FCM debes colocar tu `google-services.json` en `client-android/app/` y aplicar el plugin `com.google.gms.google-services` en `client-android/app/build.gradle.kts`.
 
+### Conexión al servidor
+
+En la app: URL `https://omni.jeisson.top` y el **token del dispositivo** (de `scripts/enroll.sh`), botón *Guardar*. El token se guarda cifrado con Android Keystore y viaja en el WebSocket y en cada envío HTTP.
+
 ### Compilación y Despliegue de Android:
 ```bash
 cd client-android
-./gradlew assembleDebug
+gradle assembleDebug      # Gradle 8.7+ y Android SDK 34 (sdk.dir en local.properties)
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```

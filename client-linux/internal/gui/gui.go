@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"strings"
 
 	"github.com/Jeisson005/omni-remote-control/client-linux/internal/executor"
 )
@@ -49,7 +50,16 @@ func (g *GUIController) ExecuteGUIAction(action string, payload map[string]inter
 	case "close_window", "gui_close_window":
 		return g.handleCloseWindow(payload)
 	case "screenshot", "gui_screenshot":
-		return g.handleScreenshot()
+		return g.handleScreenshot(payload)
+	case "double_click":
+		return g.handleDoubleClick(payload)
+	case "scroll":
+		return g.handleScroll(payload)
+	case "mouse_location":
+		if !g.hasXdotool {
+			return &executor.ExecutionResult{ExitCode: 1, Error: "xdotool is not installed"}
+		}
+		return runCmd("xdotool", "getmouselocation")
 	default:
 		return &executor.ExecutionResult{
 			ExitCode: 1,
@@ -76,6 +86,42 @@ func (g *GUIController) handleClick(payload map[string]interface{}) *executor.Ex
 	}
 
 	args = append(args, "click", strconv.Itoa(button))
+	return runCmd("xdotool", args...)
+}
+
+func (g *GUIController) handleDoubleClick(payload map[string]interface{}) *executor.ExecutionResult {
+	if !g.hasXdotool {
+		return &executor.ExecutionResult{ExitCode: 1, Error: "xdotool is not installed"}
+	}
+	var args []string
+	x, hasX := getInt(payload, "x")
+	y, hasY := getInt(payload, "y")
+	if hasX && hasY {
+		args = append(args, "mousemove", strconv.Itoa(x), strconv.Itoa(y))
+	}
+	args = append(args, "click", "--repeat", "2", "--delay", "80", "1")
+	return runCmd("xdotool", args...)
+}
+
+func (g *GUIController) handleScroll(payload map[string]interface{}) *executor.ExecutionResult {
+	if !g.hasXdotool {
+		return &executor.ExecutionResult{ExitCode: 1, Error: "xdotool is not installed"}
+	}
+	button := "5" // down
+	if d, _ := payload["direction"].(string); d == "up" {
+		button = "4"
+	}
+	amount := 3
+	if a, ok := getInt(payload, "amount"); ok && a > 0 && a <= 50 {
+		amount = a
+	}
+	var args []string
+	x, hasX := getInt(payload, "x")
+	y, hasY := getInt(payload, "y")
+	if hasX && hasY {
+		args = append(args, "mousemove", strconv.Itoa(x), strconv.Itoa(y))
+	}
+	args = append(args, "click", "--repeat", strconv.Itoa(amount), "--delay", "40", button)
 	return runCmd("xdotool", args...)
 }
 
@@ -157,6 +203,9 @@ func (g *GUIController) handleFocusWindow(payload map[string]interface{}) *execu
 	}
 
 	if g.hasWmctrl {
+		if strings.HasPrefix(target, "0x") {
+			return runCmd("wmctrl", "-i", "-a", target)
+		}
 		return runCmd("wmctrl", "-a", target)
 	} else if g.hasXdotool {
 		return runCmd("xdotool", "windowactivate", target)
@@ -174,6 +223,9 @@ func (g *GUIController) handleCloseWindow(payload map[string]interface{}) *execu
 	}
 
 	if g.hasWmctrl {
+		if strings.HasPrefix(target, "0x") {
+			return runCmd("wmctrl", "-i", "-c", target)
+		}
 		return runCmd("wmctrl", "-c", target)
 	} else if g.hasXdotool {
 		return runCmd("xdotool", "windowclose", target)
@@ -223,7 +275,8 @@ func getInt(payload map[string]interface{}, key string) (int, bool) {
 	return 0, false
 }
 
-func (g *GUIController) handleScreenshot() *executor.ExecutionResult {
+// handleScreenshotTool captures with scrot or ImageMagick (bare base64 reply).
+func (g *GUIController) handleScreenshotTool() *executor.ExecutionResult {
 	tmpFile := fmt.Sprintf("/tmp/omni_screen_%d.png", os.Getpid())
 	defer os.Remove(tmpFile)
 

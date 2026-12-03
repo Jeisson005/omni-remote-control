@@ -97,12 +97,22 @@ class MainActivity : AppCompatActivity() {
 
         requestPostNotificationsIfNeeded()
 
+        val etDeviceToken = findViewById<android.widget.EditText>(R.id.etDeviceToken)
+        if (prefs.deviceToken.isNotBlank()) etDeviceToken.hint = "Token guardado (escribe otro para cambiarlo)"
+
         btnSaveServerUrl.setOnClickListener {
             val newUrl = etServerUrl.text.toString().trim()
             if (newUrl.isNotEmpty()) {
                 prefs.serverUrl = newUrl
-                Toast.makeText(this, "URL guardada: $newUrl", Toast.LENGTH_SHORT).show()
             }
+            val newToken = etDeviceToken.text.toString().trim()
+            if (newToken.isNotEmpty()) {
+                prefs.deviceToken = newToken
+                etDeviceToken.setText("")
+                etDeviceToken.hint = "Token guardado (escribe otro para cambiarlo)"
+            }
+            Toast.makeText(this, "Guardado: ${prefs.serverUrl}" +
+                if (prefs.deviceToken.isBlank()) " (falta el token)" else "", Toast.LENGTH_SHORT).show()
         }
 
         btnEnableAccessibility.setOnClickListener {

@@ -18,6 +18,7 @@ object SecurePrefs {
     private const val TAG = "SecurePrefs"
     private const val FILE_NAME = "omni_secure_prefs"
     private const val KEY_UNLOCK_PATTERN = "unlock_pattern"
+    private const val KEY_DEVICE_TOKEN = "device_token"
 
     @Volatile
     private var prefs: SharedPreferences? = null
@@ -61,6 +62,14 @@ object SecurePrefs {
 
     fun getUnlockPattern(context: Context): String? =
         get(context)?.getString(KEY_UNLOCK_PATTERN, null)
+
+    /** Token de enrolamiento del servidor (scripts/enroll.sh): autentica WS y HTTP. */
+    fun getDeviceToken(context: Context): String =
+        get(context)?.getString(KEY_DEVICE_TOKEN, "") ?: ""
+
+    fun setDeviceToken(context: Context, token: String) {
+        get(context)?.edit()?.putString(KEY_DEVICE_TOKEN, token.trim())?.apply()
+    }
 
     fun clearUnlockPattern(context: Context) {
         get(context)?.edit()?.remove(KEY_UNLOCK_PATTERN)?.apply()

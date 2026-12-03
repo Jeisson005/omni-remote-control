@@ -119,6 +119,7 @@ class ControlSessionManager private constructor(private val context: Context) {
 
         val request = Request.Builder()
             .url(wsUrl)
+            .apply { if (prefs.authHeader.isNotEmpty()) header("Authorization", prefs.authHeader) }
             .build()
 
         webSocket = httpClient.newWebSocket(request, object : WebSocketListener() {

@@ -1,50 +1,72 @@
+# Omni Remote Control server: Go API + MCP + device WebSocket, and PostgreSQL.
+#   127.0.0.1:${OMNI_PORT:-8097} only; published by nginx as https://omni.<domain>
+#   (/ws/devices, /api/, /mcp). Secrets live in .env (scripts/install_server.sh).
+#   Devices: one token each (scripts/enroll.sh). Admin/MCP: OMNI_ADMIN_KEY.
 services:
   postgres:
     image: postgres:16-alpine
     container_name: omni-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
+      POSTGRES_USER: omni
+      POSTGRES_PASSWORD: ${OMNI_DB_PASSWORD:?set OMNI_DB_PASSWORD (scripts/install_server.sh)}
       POSTGRES_DB: omni
-    ports:
-      - "5435:5432"
     volumes:
       - omni_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d omni"]
-      interval: 3s
+      test: ["CMD-SHELL", "pg_isready -U omni -d omni"]
+      interval: 10s
       timeout: 3s
-      retries: 5
+      retries: 10
+    deploy:
+      resources:
+        limits: { memory: "${OMNI_DB_MEM_LIMIT:-256M}" }
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
 
   server:
     build:
       context: ./server
-      dockerfile: Dockerfile
+    image: omni-server:local
     container_name: omni-server
     restart: unless-stopped
     environment:
-      PORT: "8090"
-      DATABASE_URL: "postgres://postgres:postgres@postgres:5432/omni?sslmode=disable"
+      PORT: "8097"
+      DATABASE_URL: postgres://omni:${OMNI_DB_PASSWORD}@postgres:5432/omni?sslmode=disable
+      OMNI_ADMIN_KEY: ${OMNI_ADMIN_KEY:?set OMNI_ADMIN_KEY (scripts/install_server.sh)}
+      # Optional: Firebase service account to wake Android devices (see README)
+      FCM_CREDENTIALS_JSON: ${FCM_CREDENTIALS_JSON:-}
+      FCM_PROJECT_ID: ${FCM_PROJECT_ID:-}
+      TZ: ${TZ:-America/Bogota}
     ports:
-      - "8090:8090"
+      - "127.0.0.1:${OMNI_PORT:-8097}:8097"
     depends_on:
-      postgres:
-        condition: service_healthy
+      postgres: { condition: service_healthy }
+    deploy:
+      resources:
+        limits: { memory: "${OMNI_MEM_LIMIT:-256M}" }
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+    networks: [default, nginx-network]
 
+  # Linux agent in a virtual X11 desktop, for end-to-end tests only:
+  #   OMNI_TEST_TOKEN=<token from enroll.sh> docker compose --profile test up -d client-linux
   client-linux:
+    profiles: [test]
     build:
       context: ./client-linux
       dockerfile: Dockerfile.test
     container_name: omni-client-linux
-    restart: unless-stopped
     environment:
-      OMNI_SERVER_URL: "ws://server:8090/ws/devices"
+      OMNI_SERVER_URL: "ws://server:8097/ws/devices"
+      OMNI_TOKEN: ${OMNI_TEST_TOKEN:-}
       OMNI_DEVICE_NAME: "linux-test-desktop"
-      OMNI_METRICS_SECONDS: "3600"
       DISPLAY: ":99"
-    depends_on:
-      - server
+    depends_on: [server]
 
 volumes:
   omni_pgdata:
+
+networks:
+  default:
+  nginx-network:
+    name: ${NGINX_NETWORK:-nginx_default}
+    external: true

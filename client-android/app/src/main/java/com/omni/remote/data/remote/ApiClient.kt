@@ -106,7 +106,9 @@ class ApiClient private constructor(context: Context) {
     private fun post(url: String, json: String, kind: String): Boolean {
         return try {
             val body = json.toRequestBody("application/json; charset=utf-8".toMediaType())
-            val request = Request.Builder().url(url).post(body).build()
+            val request = Request.Builder().url(url)
+                .apply { if (prefs.authHeader.isNotEmpty()) header("Authorization", prefs.authHeader) }
+                .post(body).build()
             httpClient.newCall(request).execute().use { response ->
                 if (response.isSuccessful) {
                     Log.d(TAG, "Delivered $kind to server (HTTP ${response.code})")

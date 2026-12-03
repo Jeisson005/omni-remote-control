@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"time"
 )
@@ -22,7 +23,17 @@ func ExecuteShell(command string, timeout time.Duration) *ExecutionResult {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "sh", "-c", command)
+	// A login shell loads the user's profile (PATH with ~/.local/bin, etc.),
+	// which a systemd user service does not have.
+	shell, args := "sh", []string{"-c", command}
+	if _, err := exec.LookPath("bash"); err == nil {
+		shell, args = "bash", []string{"-lc", command}
+	}
+	cmd := exec.CommandContext(ctx, shell, args...)
+	if home, err := os.UserHomeDir(); err == nil {
+		cmd.Dir = home
+	}
+	cmd.Stdin = nil
 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Jeisson005/omni-remote-control/server/internal/api"
+	"github.com/Jeisson005/omni-remote-control/server/internal/auth"
 	"github.com/Jeisson005/omni-remote-control/server/internal/db"
 	"github.com/Jeisson005/omni-remote-control/server/internal/push"
 	"github.com/Jeisson005/omni-remote-control/server/internal/ws"
@@ -23,7 +24,11 @@ func main() {
 
 	dbURL := os.Getenv("DATABASE_URL")
 	if dbURL == "" {
-		dbURL = "postgres://postgres:postgres@localhost:5432/omni?sslmode=disable"
+		log.Fatal("DATABASE_URL is required")
+	}
+	adminKey := os.Getenv("OMNI_ADMIN_KEY")
+	if len(adminKey) < 32 {
+		log.Fatal("OMNI_ADMIN_KEY is required (at least 32 characters): it protects the API and MCP")
 	}
 
 	log.Printf("Starting Omni Remote Control Server on port :%s", port)
@@ -34,21 +39,23 @@ func main() {
 	}
 
 	pushClient := push.NewFromEnv()
-	hub := ws.NewHub(database, pushClient)
-	serverAPI := api.NewServer(database, hub)
+	authn := auth.New(adminKey, database)
+	hub := ws.NewHub(database, pushClient, authn)
+	serverAPI := api.NewServer(database, hub, authn)
 	router := serverAPI.SetupRoutes()
 
+	// No Read/WriteTimeout: shell commands and MCP responses may run for
+	// minutes (up to the 600 s shell limit); headers still have a deadline.
 	httpServer := &http.Server{
-		Addr:         ":" + port,
-		Handler:      router,
-		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 15 * time.Second,
-		IdleTimeout:  60 * time.Second,
+		Addr:              ":" + port,
+		Handler:           router,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	// Server run in goroutine
 	go func() {
-		log.Printf("Omni Server is listening on http://0.0.0.0:%s", port)
+		log.Printf("Omni Server %s listening on :%s (MCP at /mcp)", api.Version, port)
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("HTTP server error: %v", err)
 		}

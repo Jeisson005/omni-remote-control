@@ -1,13 +1,18 @@
 # ==============================================================================
 # Omni Remote Control - Instalador Idempotente para Agente Windows (PowerShell)
+# Se instala para el USUARIO actual (sin administrador): la tarea programada
+# corre en su sesion al iniciar sesion, con acceso a su escritorio (GUI y
+# capturas) y con sus permisos. Configuracion y llave en %LOCALAPPDATA%\OmniAgent.
+#
+#   .\install.ps1 -Token odt_...     (token de scripts/enroll.sh en el servidor)
 # ==============================================================================
-#Requires -RunAsAdministrator
 
 param (
-    [string]$ServerUrl = "ws://localhost:8090/ws/devices",
+    [string]$Token = "",
+    [string]$ServerUrl = "wss://omni.jeisson.top/ws/devices",
     [string]$DeviceName = $env:COMPUTERNAME,
-    [string]$InstallDir = "$env:ProgramFiles\OmniAgent",
-    [string]$DataDir = "$env:ProgramData\OmniAgent"
+    [string]$InstallDir = "$env:LOCALAPPDATA\OmniAgent",
+    [string]$DataDir = "$env:LOCALAPPDATA\OmniAgent"
 )
 
 $ErrorActionPreference = "Stop"
@@ -50,23 +55,32 @@ if (-not (Test-Path $DeviceIdFile)) {
     Write-Host "[OK] Device ID existente detectado: $DeviceId" -ForegroundColor Green
 }
 
-# 3. Archivo de configuración
+# 3. Archivo de configuracion (se reescribe; la llave anterior se conserva si no se pasa -Token)
 $ConfigFile = Join-Path $DataDir "config.env"
-if (-not (Test-Path $ConfigFile)) {
-    $ConfigContent = @"
+if (-not $Token -and (Test-Path $ConfigFile)) {
+    $line = Get-Content $ConfigFile | Where-Object { $_ -match '^OMNI_TOKEN=' } | Select-Object -Last 1
+    if ($line) { $Token = $line.Substring(11).Trim() }
+}
+if (-not $Token) { throw "Falta -Token (crealo en el servidor con scripts/enroll.sh <nombre>)" }
+$ConfigContent = @"
 OMNI_SERVER_URL=$ServerUrl
+OMNI_TOKEN=$Token
 OMNI_DEVICE_NAME=$DeviceName
 OMNI_DEVICE_ID=$DeviceId
 OMNI_METRICS_SECONDS=3600
 OMNI_HEARTBEAT_SECONDS=86400
 "@
-    Set-Content -Path $ConfigFile -Value $ConfigContent
-    Write-Host "[OK] Archivo de configuracion creado en: $ConfigFile" -ForegroundColor Green
-} else {
-    Write-Host "[OK] Archivo de configuracion existente preservado en: $ConfigFile" -ForegroundColor Green
-}
+Set-Content -Path $ConfigFile -Value $ConfigContent -Encoding ASCII
+# Solo el usuario actual puede leer la llave
+icacls $ConfigFile /inheritance:r /grant:r "$($env:USERNAME):(R,W)" | Out-Null
+Write-Host "[OK] Configuracion en: $ConfigFile" -ForegroundColor Green
 
-# 4. Copiar o compilar el binario
+# 4. Copiar o compilar el binario (detener la version anterior: el .exe en uso esta bloqueado)
+if (Get-ScheduledTask -TaskName "OmniAgentService" -ErrorAction SilentlyContinue) {
+    Stop-ScheduledTask -TaskName "OmniAgentService" -ErrorAction SilentlyContinue
+}
+Get-Process -Name "omni-agent" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+
 $CurrentDir = Split-Path -Parent $MyInvocation.MyCommand.Definition
 $SourceBinary = Join-Path $CurrentDir "omni-agent.exe"
 $DestBinary = Join-Path $InstallDir "omni-agent.exe"
@@ -93,9 +107,9 @@ $TaskName = "OmniAgentService"
 Write-Host "[INFO] Configurando ejecucion automatica en el sistema..." -ForegroundColor Blue
 
 $Action = New-ScheduledTaskAction -Execute $DestBinary
-$Trigger = New-ScheduledTaskTrigger -AtStartup
-$Principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -LogonType ServiceAccount -RunLevel Highest
-$Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit (New-TimeSpan -Days 365)
+$Trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+$Principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
+$Settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit (New-TimeSpan -Seconds 0)
 
 # Si la tarea ya existe, actualizarla de forma idempotente
 if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {

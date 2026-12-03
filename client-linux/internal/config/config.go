@@ -10,18 +10,19 @@ import (
 )
 
 type Config struct {
-	ServerURL             string        `json:"server_url"`
-	DeviceID              string        `json:"device_id"`
-	DeviceName            string        `json:"device_name"`
-	HeartbeatInterval     time.Duration `json:"heartbeat_interval"`
-	MetricsInterval       time.Duration `json:"metrics_interval"`
-	AgentVersion          string        `json:"agent_version"`
+	ServerURL         string        `json:"server_url"`
+	Token             string        `json:"-"`
+	DeviceID          string        `json:"device_id"`
+	DeviceName        string        `json:"device_name"`
+	HeartbeatInterval time.Duration `json:"heartbeat_interval"`
+	MetricsInterval   time.Duration `json:"metrics_interval"`
+	AgentVersion      string        `json:"agent_version"`
 }
 
 func LoadConfig() *Config {
 	serverURL := os.Getenv("OMNI_SERVER_URL")
 	if serverURL == "" {
-		serverURL = "ws://localhost:8090/ws/devices"
+		serverURL = "wss://omni.jeisson.top/ws/devices"
 	}
 
 	hostname, _ := os.Hostname()
@@ -48,11 +49,12 @@ func LoadConfig() *Config {
 
 	return &Config{
 		ServerURL:         serverURL,
+		Token:             strings.TrimSpace(os.Getenv("OMNI_TOKEN")),
 		DeviceID:          deviceID,
 		DeviceName:        deviceName,
 		HeartbeatInterval: time.Duration(heartbeatSec) * time.Second,
 		MetricsInterval:   time.Duration(metricsSec) * time.Second,
-		AgentVersion:      "v0.1.0",
+		AgentVersion:      "v0.2.0",
 	}
 }
 
@@ -61,8 +63,10 @@ func getOrCreateDeviceID() string {
 		return id
 	}
 
-	// Paths to check for saved machine ID
+	// Paths to check for saved machine ID (user install first)
+	home, _ := os.UserHomeDir()
 	paths := []string{
+		filepath.Join(home, ".config", "omni-agent", "device-id"),
 		"/etc/omni-agent/device-id",
 		"/var/lib/omni-agent/device-id",
 		"/etc/machine-id",
