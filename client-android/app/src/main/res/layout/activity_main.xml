@@ -88,7 +88,7 @@
                     android:id="@+id/etServerUrl"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:hint="https://omni.jeisson.top"
+                    android:hint="https://orc.jeisson.top"
                     android:textColor="#FFFFFF"
                     android:textColorHint="#666666"
                     android:inputType="textUri"

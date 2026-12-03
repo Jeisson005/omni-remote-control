@@ -22,6 +22,7 @@ Hay dos credenciales, ambas como `Authorization: Bearer <secreto>`:
 | Credencial | Quién la usa | Para qué |
 |---|---|---|
 | **Llave de administrador** `OMNI_ADMIN_KEY` (`oak_…`, en `.env`) | personas, scripts y agentes de IA | API REST (`/api/v1/…`) y MCP (`/mcp`) |
+| **Llave del panel** `OMNI_PANEL_KEY` (`opk_…`, en `.env`) | nginx, detrás de la contraseña del panel | lo mismo que la de administrador; sus comandos quedan como "Panel" y la pausa no la bloquea |
 | **Token de dispositivo** (`odt_…`, uno por equipo) | el agente instalado en cada equipo | WebSocket `/ws/devices` y la ingesta HTTP de Android (telemetría, notificaciones, SMS) |
 
 - Un token se **ata al primer equipo** que lo usa: no sirve para hacerse pasar por otro, y el servidor siempre toma el `device_id` de la conexión, no del mensaje. Revocarlo desconecta el equipo al instante.
@@ -29,6 +30,17 @@ Hay dos credenciales, ambas como `Authorization: Bearer <secreto>`:
 - Las capturas no se guardan en la base (solo un resumen en el historial de comandos).
 - El control es **desatendido**: no pide aprobación, pero en Linux y Windows aparece un aviso rojo "CONTROL REMOTO ACTIVO (IA)" siempre encima, con lo que se está haciendo, mientras haya comandos (se oculta 15 s después del último).
 - Los agentes de Linux y Windows corren **como el usuario de la sesión** (no root/SYSTEM): la terminal tiene sus permisos y la GUI funciona en su escritorio.
+
+### Panel web (`https://omni.<dominio>`)
+
+Para supervisar a las IAs, protegido con la contraseña compartida de nginx (`nginx/auth/.htpasswd`); nginx agrega la llave del panel por detrás, así que nunca llega al navegador. Código en `server/web/` (HTML/CSS/JS sin compilación, incluido en el binario).
+
+- **Equipos:** en línea o no, CPU, RAM, batería, red, IP pública; ver la pantalla en vivo, telemetría en vivo y eventos.
+- **Actividad:** historial de todo lo que se ejecutó (hora, equipo, origen IA/API/Panel, acción, estado, duración, parámetros y salida), con filtros y búsqueda.
+- **Pausa:** general o por equipo. Mientras está activa, el servidor rechaza los comandos de los agentes de IA y de la API (quedan en el historial como *bloqueado*); el panel conserva el control.
+- **Llaves:** crear la de un equipo nuevo (se muestra una vez) y revocarlas.
+
+Las escrituras del panel exigen la cabecera `X-Omni-Panel: 1` (protección CSRF: la contraseña Basic la envía el navegador sola). vhost: `location /` y `location /api/` hacia el servidor con `auth_basic` e `include /etc/nginx/auth/omni_panel_key.conf;` (generado con `scripts/panel_nginx_key.sh`), sin publicar `/mcp` ni `/ws/devices`.
 
 ### Servidor (VPS)
 
@@ -39,15 +51,15 @@ Hay dos credenciales, ambas como `Authorization: Bearer <secreto>`:
 ./scripts/enroll.sh --revoke <id>  # revoca y desconecta
 ```
 
-- Escucha solo en `127.0.0.1:8097`; nginx lo publica como `https://omni.<dominio>` con `location ~ ^/(ws/devices|api/|mcp)` (WebSocket + streaming, `proxy_read_timeout 900s`, `proxy_buffering off`, límite de peticiones) y `location / { return 404; }`.
+- Escucha solo en `127.0.0.1:8097`; nginx lo publica como `https://orc.<dominio>` con `location ~ ^/(ws/devices|api/|mcp)` (WebSocket + streaming, `proxy_read_timeout 900s`, `proxy_buffering off`, límite de peticiones) y `location / { return 404; }`.
 - PostgreSQL no publica puertos; `vps-tools/backup` la respalda cada noche (detecta el contenedor solo).
 
 ### Conectar un agente de IA (MCP)
 
-MCP Streamable HTTP en `https://omni.<dominio>/mcp` (en el servidor: `http://127.0.0.1:8097/mcp`), cabecera `Authorization: Bearer <OMNI_ADMIN_KEY>`. Herramientas: `list_devices`, `execute_shell_command`, `control_gui`, `get_device_screenshot` (devuelve la imagen; reducida a 1600 px de ancho por defecto, con recorte opcional y el factor para convertir coordenadas), `get_device_telemetry`, `get_device_events` y las de Android. El servidor envía instrucciones de uso (capturar antes de hacer clic, no hacer acciones destructivas sin pedido, etc.).
+MCP Streamable HTTP en `https://orc.<dominio>/mcp` (en el servidor: `http://127.0.0.1:8097/mcp`), cabecera `Authorization: Bearer <OMNI_ADMIN_KEY>`. Herramientas: `list_devices`, `execute_shell_command`, `control_gui`, `get_device_screenshot` (devuelve la imagen; reducida a 1600 px de ancho por defecto, con recorte opcional y el factor para convertir coordenadas), `get_device_telemetry`, `get_device_events` y las de Android. El servidor envía instrucciones de uso (capturar antes de hacer clic, no hacer acciones destructivas sin pedido, etc.).
 
 ```bash
-claude mcp add --transport http --scope user omni https://omni.jeisson.top/mcp --header "Authorization: Bearer $OMNI_ADMIN_KEY"
+claude mcp add --transport http --scope user omni https://orc.jeisson.top/mcp --header "Authorization: Bearer $OMNI_ADMIN_KEY"
 ```
 
 ---
@@ -178,7 +190,7 @@ OMNI_TEST_TOKEN=$(./scripts/enroll.sh xvfb | awk '/^token:/{print $2}') \
 Todas las llamadas llevan la llave de administrador:
 
 ```bash
-OMNI=https://omni.jeisson.top   # o http://127.0.0.1:8097 en el servidor
+OMNI=https://orc.jeisson.top   # o http://127.0.0.1:8097 en el servidor
 AUTH="Authorization: Bearer $OMNI_ADMIN_KEY"
 ```
 
@@ -508,7 +520,7 @@ Si FCM no está configurado, el servidor sigue funcionando: las lecturas "live" 
 
 ### Conexión al servidor
 
-En la app: URL `https://omni.jeisson.top` y el **token del dispositivo** (de `scripts/enroll.sh`), botón *Guardar*. El token se guarda cifrado con Android Keystore y viaja en el WebSocket y en cada envío HTTP.
+En la app: URL `https://orc.jeisson.top` y el **token del dispositivo** (de `scripts/enroll.sh`), botón *Guardar*. El token se guarda cifrado con Android Keystore y viaja en el WebSocket y en cada envío HTTP.
 
 ### Compilación y Despliegue de Android:
 ```bash

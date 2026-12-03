@@ -58,7 +58,7 @@ func LoadConfig() *Config {
 
 	serverURL := os.Getenv("OMNI_SERVER_URL")
 	if serverURL == "" {
-		serverURL = "wss://omni.jeisson.top/ws/devices"
+		serverURL = "wss://orc.jeisson.top/ws/devices"
 	}
 
 	hostname, _ := os.Hostname()

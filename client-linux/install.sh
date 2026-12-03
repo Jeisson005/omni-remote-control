@@ -5,7 +5,7 @@
 # control and screenshots work in their X11 session. Idempotent.
 #
 #   OMNI_TOKEN=odt_... ./install.sh          # token from scripts/enroll.sh on the server
-#   Optional: OMNI_SERVER_URL (default wss://omni.jeisson.top/ws/devices),
+#   Optional: OMNI_SERVER_URL (default wss://orc.jeisson.top/ws/devices),
 #             OMNI_DEVICE_NAME (default: hostname)
 #
 # Binary: ./omni-agent next to this script if present, else built with Go or,
@@ -49,7 +49,7 @@ DEVICE_ID="$(cat "${CFG_DIR}/device-id")"
 old() { [[ -f "${ENV_FILE}" ]] && grep -E "^$1=" "${ENV_FILE}" | tail -1 | cut -d= -f2- || true; }
 TOKEN="${OMNI_TOKEN:-$(old OMNI_TOKEN)}"
 [[ -n "${TOKEN}" ]] || die "OMNI_TOKEN is required (create one on the server: scripts/enroll.sh <name>)"
-SERVER_URL="${OMNI_SERVER_URL:-$(old OMNI_SERVER_URL)}"; SERVER_URL="${SERVER_URL:-wss://omni.jeisson.top/ws/devices}"
+SERVER_URL="${OMNI_SERVER_URL:-$(old OMNI_SERVER_URL)}"; SERVER_URL="${SERVER_URL:-wss://orc.jeisson.top/ws/devices}"
 NAME="${OMNI_DEVICE_NAME:-$(old OMNI_DEVICE_NAME)}"; NAME="${NAME:-$(hostname)}"
 umask 077
 cat > "${ENV_FILE}" <<EOF

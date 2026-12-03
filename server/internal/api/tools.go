@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Jeisson005/omni-remote-control/server/internal/auth"
 	"github.com/Jeisson005/omni-remote-control/server/internal/models"
 	"github.com/google/uuid"
 )
@@ -246,7 +247,7 @@ func truncate(s string) string {
 }
 
 // runTool executes one tool for a REST or MCP caller.
-func (s *Server) runTool(_ context.Context, name string, args map[string]any) (*toolResult, error) {
+func (s *Server) runTool(ctx context.Context, name string, args map[string]any) (*toolResult, error) {
 	if args == nil {
 		args = map[string]any{}
 	}
@@ -261,18 +262,12 @@ func (s *Server) runTool(_ context.Context, name string, args map[string]any) (*
 		if err != nil {
 			return nil, err
 		}
-		for i := range devices {
-			if s.hub.IsDeviceOnline(devices[i].ID) {
-				devices[i].Status = "online"
-			} else {
-				devices[i].Status = "offline"
-			}
-		}
+		s.annotateDevices(devices)
 		return &toolResult{Data: devices}, nil
 
 	case "get_device_telemetry":
 		if argBool(args, "live") {
-			metric, err := s.liveTelemetry(deviceID)
+			metric, err := s.liveTelemetry(ctx, deviceID)
 			if err != nil {
 				return nil, err
 			}
@@ -296,7 +291,7 @@ func (s *Server) runTool(_ context.Context, name string, args map[string]any) (*
 		if timeout > maxShellTimeout {
 			timeout = maxShellTimeout
 		}
-		res, err := s.sendCommand(deviceID, "shell", map[string]any{"command": command, "timeout": timeout},
+		res, err := s.sendCommand(ctx, deviceID, "shell", map[string]any{"command": command, "timeout": timeout},
 			time.Duration(timeout+10)*time.Second)
 		if err != nil {
 			return nil, err
@@ -319,7 +314,7 @@ func (s *Server) runTool(_ context.Context, name string, args map[string]any) (*
 				payload[k] = v
 			}
 		}
-		res, err := s.sendCommand(deviceID, "gui_"+action, payload, 30*time.Second)
+		res, err := s.sendCommand(ctx, deviceID, "gui_"+action, payload, 30*time.Second)
 		if err != nil {
 			return nil, err
 		}
@@ -335,7 +330,7 @@ func (s *Server) runTool(_ context.Context, name string, args map[string]any) (*
 				payload[k] = argInt(args, k, 0)
 			}
 		}
-		return s.screenshot(deviceID, payload)
+		return s.screenshot(ctx, deviceID, payload)
 
 	case "get_device_events":
 		events, err := s.db.GetEvents(deviceID, argStr(args, "event_type"), argInt(args, "limit", 20))
@@ -347,7 +342,7 @@ func (s *Server) runTool(_ context.Context, name string, args map[string]any) (*
 	case "get_device_notifications":
 		limit := argInt(args, "limit", 50)
 		if argBool(args, "live") {
-			records, err := s.collectLiveNotifications(deviceID, limit)
+			records, err := s.collectLiveNotifications(ctx, deviceID, limit)
 			if err != nil {
 				return nil, err
 			}
@@ -362,7 +357,7 @@ func (s *Server) runTool(_ context.Context, name string, args map[string]any) (*
 	case "get_device_sms":
 		limit := argInt(args, "limit", 50)
 		if argBool(args, "live") {
-			messages, err := s.collectLiveSms(deviceID, limit)
+			messages, err := s.collectLiveSms(ctx, deviceID, limit)
 			if err != nil {
 				return nil, err
 			}
@@ -379,7 +374,7 @@ func (s *Server) runTool(_ context.Context, name string, args map[string]any) (*
 		if address == "" || body == "" {
 			return nil, badRequest("address and body are required")
 		}
-		out, err := s.executeDeviceCommand(deviceID, "send_sms", map[string]any{"address": address, "body": body})
+		out, err := s.executeDeviceCommand(ctx, deviceID, "send_sms", map[string]any{"address": address, "body": body})
 		if err != nil {
 			return nil, err
 		}
@@ -390,7 +385,7 @@ func (s *Server) runTool(_ context.Context, name string, args map[string]any) (*
 		if key == "" {
 			return nil, badRequest("key is required")
 		}
-		out, err := s.executeDeviceCommand(deviceID, "notification_action", map[string]any{
+		out, err := s.executeDeviceCommand(ctx, deviceID, "notification_action", map[string]any{
 			"key": key, "action_index": argInt(args, "action_index", 0), "reply_text": argStr(args, "reply_text"),
 		})
 		if err != nil {
@@ -399,7 +394,7 @@ func (s *Server) runTool(_ context.Context, name string, args map[string]any) (*
 		return &toolResult{Data: out}, nil
 
 	case "unlock_device", "lock_device", "wake_device":
-		out, err := s.executeDeviceCommand(deviceID, name, map[string]any{})
+		out, err := s.executeDeviceCommand(ctx, deviceID, name, map[string]any{})
 		if err != nil {
 			return nil, err
 		}
@@ -414,7 +409,7 @@ func (s *Server) runTool(_ context.Context, name string, args map[string]any) (*
 		if argBool(args, "grant") {
 			cmdType = "grant_permission"
 		}
-		out, err := s.executeDeviceCommand(deviceID, cmdType, map[string]any{"package": pkg, "permission": perm})
+		out, err := s.executeDeviceCommand(ctx, deviceID, cmdType, map[string]any{"package": pkg, "permission": perm})
 		if err != nil {
 			return nil, err
 		}
@@ -425,7 +420,7 @@ func (s *Server) runTool(_ context.Context, name string, args map[string]any) (*
 		if mode != "auto" && mode != "consent" {
 			return nil, badRequest("mode must be 'auto' or 'consent'")
 		}
-		out, err := s.executeDeviceCommand(deviceID, "set_control_mode", map[string]any{"mode": mode})
+		out, err := s.executeDeviceCommand(ctx, deviceID, "set_control_mode", map[string]any{"mode": mode})
 		if err != nil {
 			return nil, err
 		}
@@ -444,12 +439,13 @@ func firstNonEmpty(v ...string) string {
 }
 
 // sendCommand dispatches a command to an online device and waits for the result.
-func (s *Server) sendCommand(deviceID, cmdType string, payload map[string]any, timeout time.Duration) (*models.Command, error) {
+func (s *Server) sendCommand(ctx context.Context, deviceID, cmdType string, payload map[string]any, timeout time.Duration) (*models.Command, error) {
 	if !s.hub.EnsureOnline(deviceID, 25*time.Second) {
 		return nil, &toolError{http.StatusBadGateway, fmt.Sprintf("device %s is offline", deviceID)}
 	}
 	cmd := &models.Command{
 		ID:        uuid.New().String(),
+		Actor:     auth.ActorFrom(ctx),
 		DeviceID:  deviceID,
 		Type:      cmdType,
 		Payload:   payload,
@@ -462,8 +458,8 @@ func (s *Server) sendCommand(deviceID, cmdType string, payload map[string]any, t
 	return res, nil
 }
 
-func (s *Server) liveTelemetry(deviceID string) (*models.TelemetryMetric, error) {
-	output, err := s.executeDeviceCommand(deviceID, "collect_telemetry", map[string]any{})
+func (s *Server) liveTelemetry(ctx context.Context, deviceID string) (*models.TelemetryMetric, error) {
+	output, err := s.executeDeviceCommand(ctx, deviceID, "collect_telemetry", map[string]any{})
 	if err != nil {
 		return nil, err
 	}
@@ -494,8 +490,8 @@ type screenshotReply struct {
 	Scale        float64 `json:"scale"` // real pixels per image pixel
 }
 
-func (s *Server) screenshot(deviceID string, payload map[string]any) (*toolResult, error) {
-	output, err := s.executeDeviceCommand(deviceID, "gui_screenshot", payload)
+func (s *Server) screenshot(ctx context.Context, deviceID string, payload map[string]any) (*toolResult, error) {
+	output, err := s.executeDeviceCommand(ctx, deviceID, "gui_screenshot", payload)
 	if err != nil {
 		return nil, err
 	}

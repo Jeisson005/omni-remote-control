@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Jeisson005/omni-remote-control/server/internal/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -14,6 +15,8 @@ const mcpInstructions = `Controla los equipos de Jeisson que tienen el agente om
 - El control es desatendido: no pide aprobación, pero el equipo muestra un aviso visible mientras se usa. Actúa solo sobre lo que te pidieron.
 - Prefiere execute_shell_command cuando la tarea se pueda hacer por terminal; usa la GUI para lo que solo se hace con ventanas.
 - Antes de hacer clic o escribir, toma una captura (get_device_screenshot) y convierte las coordenadas con el factor que indica la respuesta; verifica con otra captura después.
+- Si una herramienta responde que el control está en pausa, no reintentes ni busques otra vía: avísale a Jeisson (él lo reanuda desde el panel omni).
+- Todo lo que hagas queda registrado en el historial del panel.
 - No envíes SMS, no respondas notificaciones, no borres archivos, no cierres ventanas con trabajo sin guardar ni ejecutes comandos destructivos o con sudo si Jeisson no lo pidió.`
 
 // mcpHandler serves the tools over MCP Streamable HTTP (stateless: every
@@ -31,7 +34,7 @@ func (s *Server) mcpHandler() http.Handler {
 						return errorResult("invalid arguments: " + err.Error()), nil
 					}
 				}
-				res, err := s.runTool(ctx, t.Name, args)
+				res, err := s.runTool(auth.WithActor(ctx, auth.ActorMCP), t.Name, args)
 				if err != nil {
 					return errorResult(err.Error()), nil
 				}

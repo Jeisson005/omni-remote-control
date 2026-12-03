@@ -12,6 +12,7 @@ type Device struct {
 	OS          string            `json:"os"`
 	Platform    string            `json:"platform"`
 	Status      string            `json:"status"` // "online", "offline"
+	Paused      bool              `json:"paused"` // remote control paused from the panel
 	FirstSeenAt time.Time         `json:"first_seen_at"`
 	LastSeenAt  time.Time         `json:"last_seen_at"`
 	SystemInfo  *DeviceSystemInfo `json:"system_info,omitempty"`
@@ -120,7 +121,8 @@ type Command struct {
 	DeviceID    string                 `json:"device_id"`
 	Type        string                 `json:"type"` // "shell", "gui_click", "gui_move", "gui_type", "gui_key", "gui_window", "gui_screenshot", "collect_telemetry"
 	Payload     map[string]interface{} `json:"payload"`
-	Status      string                 `json:"status"` // "pending", "sent", "running", "completed", "failed", "timeout"
+	Status      string                 `json:"status"`          // "pending", "sent", "running", "completed", "failed", "timeout", "blocked"
+	Actor       string                 `json:"actor,omitempty"` // "mcp", "rest", "panel"
 	ExitCode    int                    `json:"exit_code"`
 	Output      string                 `json:"output"`
 	Error       string                 `json:"error,omitempty"`

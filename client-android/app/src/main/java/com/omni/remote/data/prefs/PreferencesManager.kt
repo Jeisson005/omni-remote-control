@@ -138,6 +138,6 @@ class PreferencesManager(private val context: Context) {
         const val UNLOCK_STRATEGY_KEYGUARD_DISABLE = "keyguard_disable"
         const val UNLOCK_STRATEGY_PATTERN = "pattern"
 
-        const val DEFAULT_SERVER_URL = "https://omni.jeisson.top"
+        const val DEFAULT_SERVER_URL = "https://orc.jeisson.top"
     }
 }

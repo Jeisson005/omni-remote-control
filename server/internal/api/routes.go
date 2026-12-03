@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"github.com/Jeisson005/omni-remote-control/server/internal/db"
 	"github.com/Jeisson005/omni-remote-control/server/internal/models"
 	"github.com/Jeisson005/omni-remote-control/server/internal/ws"
+	"github.com/Jeisson005/omni-remote-control/server/web"
 	"github.com/google/uuid"
 )
 
@@ -44,12 +46,18 @@ func (s *Server) SetupRoutes() http.Handler {
 	// Admin (people, scripts, AI agents)
 	mux.HandleFunc("/api/v1/devices", s.handleDevices)
 	mux.HandleFunc("/api/v1/devices/", s.handleDeviceSubroutes)
+	mux.HandleFunc("/api/v1/commands", s.handleCommandList)
 	mux.HandleFunc("/api/v1/commands/", s.handleCommands)
+	mux.HandleFunc("/api/v1/control", s.handleControl)
 	mux.HandleFunc("/api/v1/device-tokens", s.handleDeviceTokens)
 	mux.HandleFunc("/api/v1/device-tokens/", s.handleDeviceTokens)
 	mux.HandleFunc("/api/v1/mcp/tools", s.handleMCPTools)
 	mux.HandleFunc("/api/v1/mcp/tools/call", s.handleMCPToolCall)
 	mux.Handle("/mcp", s.mcpHandler())
+
+	// Web panel (static files, embedded). It reaches the data through /api/
+	// with the panel key that nginx adds behind the panel password.
+	mux.Handle("/", http.FileServerFS(web.FS))
 
 	return s.authorize(mux)
 }
@@ -68,13 +76,35 @@ func isDeviceRoute(r *http.Request) bool {
 		(parts[4] == "telemetry" || parts[4] == "events" || parts[4] == "fcm-token")
 }
 
+// isStatic tells requests for the panel's own files (no data in them).
+func isStatic(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	return r.URL.Path == "/" || r.URL.Path == "/index.html" ||
+		(!strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/mcp") &&
+			!strings.HasPrefix(r.URL.Path, "/ws/") && strings.Count(r.URL.Path, "/") == 1 && strings.Contains(r.URL.Path, "."))
+}
+
 func (s *Server) authorize(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		actor := s.auth.AdminActor(r)
 		switch {
-		case r.URL.Path == "/health" || r.URL.Path == "/ws/devices":
+		case r.URL.Path == "/health" || r.URL.Path == "/ws/devices" || isStatic(r):
 			next.ServeHTTP(w, r)
-		case s.auth.IsAdmin(r):
-			next.ServeHTTP(w, r)
+		case actor != "":
+			// The panel's password travels by itself with every browser request
+			// (Basic auth), so its writes must prove they come from the panel's
+			// own script: a header a cross-site form or image cannot send.
+			if actor == auth.ActorPanel && r.Method != http.MethodGet && r.Method != http.MethodHead &&
+				r.Header.Get("X-Omni-Panel") != "1" {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "missing X-Omni-Panel header"})
+				return
+			}
+			if r.URL.Path == "/mcp" {
+				actor = auth.ActorMCP
+			}
+			next.ServeHTTP(w, r.WithContext(auth.WithActor(r.Context(), actor)))
 		case isDeviceRoute(r):
 			t := s.auth.Device(r)
 			if t == nil {
@@ -194,13 +224,7 @@ func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Update status dynamically if active in WebSocket hub
-	for i := range devices {
-		if s.hub.IsDeviceOnline(devices[i].ID) {
-			devices[i].Status = "online"
-		}
-	}
-
+	s.annotateDevices(devices)
 	writeJSON(w, http.StatusOK, devices)
 }
 
@@ -246,7 +270,7 @@ func (s *Server) handleDeviceSubroutes(w http.ResponseWriter, r *http.Request) {
 			}
 
 			if isLive {
-				metric, err := s.liveTelemetry(deviceID)
+				metric, err := s.liveTelemetry(r.Context(), deviceID)
 				if err != nil {
 					writeJSON(w, http.StatusBadGateway, map[string]interface{}{"error": "Failed to collect live telemetry: " + err.Error()})
 					return
@@ -359,6 +383,7 @@ func (s *Server) handleDeviceSubroutes(w http.ResponseWriter, r *http.Request) {
 
 			cmd := &models.Command{
 				ID:        uuid.New().String(),
+				Actor:     auth.ActorFrom(r.Context()),
 				DeviceID:  deviceID,
 				Type:      req.Type,
 				Payload:   req.Payload,
@@ -390,7 +415,7 @@ func (s *Server) handleDeviceSubroutes(w http.ResponseWriter, r *http.Request) {
 				payload[k] = v
 			}
 		}
-		res, err := s.screenshot(deviceID, payload)
+		res, err := s.screenshot(r.Context(), deviceID, payload)
 		if err != nil {
 			writeJSON(w, http.StatusBadGateway, map[string]interface{}{"error": err.Error()})
 			return
@@ -421,7 +446,7 @@ func (s *Server) handleDeviceSubroutes(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "notification key is required"})
 				return
 			}
-			output, err := s.executeDeviceCommand(deviceID, "notification_action", map[string]interface{}{
+			output, err := s.executeDeviceCommand(r.Context(), deviceID, "notification_action", map[string]interface{}{
 				"key":          req.Key,
 				"action_index": req.ActionIndex,
 				"reply_text":   req.ReplyText,
@@ -444,7 +469,7 @@ func (s *Server) handleDeviceSubroutes(w http.ResponseWriter, r *http.Request) {
 			(len(parts) > 5 && parts[5] == "live")
 
 		if isLive {
-			records, err := s.collectLiveNotifications(deviceID, limit)
+			records, err := s.collectLiveNotifications(r.Context(), deviceID, limit)
 			if err != nil {
 				writeJSON(w, http.StatusBadGateway, map[string]interface{}{"error": err.Error()})
 				return
@@ -475,7 +500,7 @@ func (s *Server) handleDeviceSubroutes(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "address and body are required"})
 				return
 			}
-			output, err := s.executeDeviceCommand(deviceID, "send_sms", map[string]interface{}{
+			output, err := s.executeDeviceCommand(r.Context(), deviceID, "send_sms", map[string]interface{}{
 				"address": req.Address,
 				"body":    req.Body,
 			})
@@ -497,7 +522,7 @@ func (s *Server) handleDeviceSubroutes(w http.ResponseWriter, r *http.Request) {
 			(len(parts) > 5 && parts[5] == "live")
 
 		if isLive {
-			messages, err := s.collectLiveSms(deviceID, limit)
+			messages, err := s.collectLiveSms(r.Context(), deviceID, limit)
 			if err != nil {
 				writeJSON(w, http.StatusBadGateway, map[string]interface{}{"error": err.Error()})
 				return
@@ -547,7 +572,7 @@ func (s *Server) handleDeviceSubroutes(w http.ResponseWriter, r *http.Request) {
 			"lock":   "lock_device",
 			"wake":   "wake_device",
 		}[action]
-		output, err := s.executeDeviceCommand(deviceID, commandType, map[string]interface{}{})
+		output, err := s.executeDeviceCommand(r.Context(), deviceID, commandType, map[string]interface{}{})
 		if err != nil {
 			writeJSON(w, http.StatusBadGateway, map[string]interface{}{"error": err.Error()})
 			return
@@ -571,7 +596,7 @@ func (s *Server) handleDeviceSubroutes(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "mode must be 'auto' or 'consent'"})
 			return
 		}
-		output, err := s.executeDeviceCommand(deviceID, "set_control_mode", map[string]interface{}{"mode": req.Mode})
+		output, err := s.executeDeviceCommand(r.Context(), deviceID, "set_control_mode", map[string]interface{}{"mode": req.Mode})
 		if err != nil {
 			writeJSON(w, http.StatusBadGateway, map[string]interface{}{"error": err.Error()})
 			return
@@ -601,7 +626,7 @@ func (s *Server) handleDeviceSubroutes(w http.ResponseWriter, r *http.Request) {
 		if !req.Grant {
 			commandType = "revoke_permission"
 		}
-		output, err := s.executeDeviceCommand(deviceID, commandType, map[string]interface{}{
+		output, err := s.executeDeviceCommand(r.Context(), deviceID, commandType, map[string]interface{}{
 			"package":    req.Package,
 			"permission": req.Permission,
 		})
@@ -666,13 +691,14 @@ func (s *Server) handleSmsIngest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]interface{}{"status": "success"})
 }
 
-func (s *Server) executeDeviceCommand(deviceID, commandType string, payload map[string]interface{}) (string, error) {
+func (s *Server) executeDeviceCommand(ctx context.Context, deviceID, commandType string, payload map[string]interface{}) (string, error) {
 	if !s.hub.EnsureOnline(deviceID, 25*time.Second) {
 		return "", fmt.Errorf("device %s is offline and could not be woken", deviceID)
 	}
 
 	cmd := &models.Command{
 		ID:        uuid.New().String(),
+		Actor:     auth.ActorFrom(ctx),
 		DeviceID:  deviceID,
 		Type:      commandType,
 		Payload:   payload,
@@ -693,8 +719,8 @@ func (s *Server) executeDeviceCommand(deviceID, commandType string, payload map[
 	return res.Output, nil
 }
 
-func (s *Server) collectLiveNotifications(deviceID string, limit int) ([]models.NotificationRecord, error) {
-	output, err := s.executeDeviceCommand(deviceID, "get_notifications", map[string]interface{}{"limit": limit})
+func (s *Server) collectLiveNotifications(ctx context.Context, deviceID string, limit int) ([]models.NotificationRecord, error) {
+	output, err := s.executeDeviceCommand(ctx, deviceID, "get_notifications", map[string]interface{}{"limit": limit})
 	if err != nil {
 		return nil, err
 	}
@@ -714,8 +740,8 @@ func (s *Server) collectLiveNotifications(deviceID string, limit int) ([]models.
 	return records, nil
 }
 
-func (s *Server) collectLiveSms(deviceID string, limit int) ([]models.SmsMessage, error) {
-	output, err := s.executeDeviceCommand(deviceID, "get_sms", map[string]interface{}{"limit": limit})
+func (s *Server) collectLiveSms(ctx context.Context, deviceID string, limit int) ([]models.SmsMessage, error) {
+	output, err := s.executeDeviceCommand(ctx, deviceID, "get_sms", map[string]interface{}{"limit": limit})
 	if err != nil {
 		return nil, err
 	}
@@ -744,6 +770,82 @@ func parseLimit(r *http.Request, fallback int) int {
 		return l
 	}
 	return fallback
+}
+
+// annotateDevices sets live status (WebSocket hub) and the pause flag.
+func (s *Server) annotateDevices(devices []models.Device) {
+	st, _ := s.db.GetControlState()
+	paused := map[string]bool{}
+	if st != nil {
+		for _, id := range st.PausedDevices {
+			paused[id] = true
+		}
+	}
+	for i := range devices {
+		if s.hub.IsDeviceOnline(devices[i].ID) {
+			devices[i].Status = "online"
+		} else {
+			devices[i].Status = "offline"
+		}
+		devices[i].Paused = paused[devices[i].ID] || (st != nil && st.PausedAll)
+	}
+}
+
+// handleCommandList: GET /api/v1/commands?device_id=&limit=&before=RFC3339&preview=N
+// is the audit trail of everything sent to the devices.
+func (s *Server) handleCommandList(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var before time.Time
+	if b := r.URL.Query().Get("before"); b != "" {
+		t, err := time.Parse(time.RFC3339Nano, b)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "before must be RFC3339"})
+			return
+		}
+		before = t
+	}
+	preview := 2000
+	if p, err := strconv.Atoi(r.URL.Query().Get("preview")); err == nil && p >= 0 && p <= 200000 {
+		preview = p
+	}
+	cmds, err := s.db.ListCommands(r.URL.Query().Get("device_id"), parseLimit(r, 100), before, preview)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, cmds)
+}
+
+// handleControl: GET the pause state; POST {"paused": bool, "device_id": "" | id}.
+func (s *Server) handleControl(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+	case http.MethodPost:
+		var req struct {
+			Paused   bool   `json:"paused"`
+			DeviceID string `json:"device_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid request body"})
+			return
+		}
+		if err := s.db.SetPaused(strings.TrimSpace(req.DeviceID), req.Paused); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+	default:
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	st, err := s.db.GetControlState()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
 }
 
 func (s *Server) handleCommands(w http.ResponseWriter, r *http.Request) {

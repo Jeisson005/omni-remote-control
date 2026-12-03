@@ -9,7 +9,7 @@
 
 param (
     [string]$Token = "",
-    [string]$ServerUrl = "wss://omni.jeisson.top/ws/devices",
+    [string]$ServerUrl = "wss://orc.jeisson.top/ws/devices",
     [string]$DeviceName = $env:COMPUTERNAME,
     [string]$InstallDir = "$env:LOCALAPPDATA\OmniAgent",
     [string]$DataDir = "$env:LOCALAPPDATA\OmniAgent"

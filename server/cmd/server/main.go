@@ -39,7 +39,11 @@ func main() {
 	}
 
 	pushClient := push.NewFromEnv()
-	authn := auth.New(adminKey, database)
+	panelKey := os.Getenv("OMNI_PANEL_KEY")
+	if panelKey != "" && len(panelKey) < 32 {
+		log.Fatal("OMNI_PANEL_KEY must be at least 32 characters")
+	}
+	authn := auth.New(adminKey, panelKey, database)
 	hub := ws.NewHub(database, pushClient, authn)
 	serverAPI := api.NewServer(database, hub, authn)
 	router := serverAPI.SetupRoutes()

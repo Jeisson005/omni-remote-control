@@ -151,6 +151,14 @@ func (d *DB) migrate() error {
 		`ALTER TABLE device_system_info ADD COLUMN IF NOT EXISTS public_ip VARCHAR(64);`,
 		`ALTER TABLE device_system_info ADD COLUMN IF NOT EXISTS uptime_seconds BIGINT;`,
 		`ALTER TABLE device_system_info ADD COLUMN IF NOT EXISTS control_mode VARCHAR(16);`,
+		`ALTER TABLE commands ADD COLUMN IF NOT EXISTS actor VARCHAR(32) NOT NULL DEFAULT '';`,
+		`CREATE INDEX IF NOT EXISTS idx_commands_created ON commands(created_at DESC);`,
+		// Remote-control pause: scope 'all' or 'device:<id>'.
+		`CREATE TABLE IF NOT EXISTS control_state (
+			scope VARCHAR(160) PRIMARY KEY,
+			paused BOOLEAN NOT NULL,
+			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		);`,
 		// One token per enrolled device. Only the SHA-256 of the token is stored;
 		// device_id is bound on the device's first authenticated contact.
 		`CREATE TABLE IF NOT EXISTS device_tokens (
@@ -564,10 +572,10 @@ func (d *DB) InsertCommand(cmd *models.Command) error {
 	}
 
 	query := `
-		INSERT INTO commands (id, device_id, type, payload, status, exit_code, output, error, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
+		INSERT INTO commands (id, device_id, type, payload, status, exit_code, output, error, actor, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())
 	`
-	_, err = d.conn.Exec(query, cmd.ID, cmd.DeviceID, cmd.Type, payloadJSON, cmd.Status, cmd.ExitCode, cmd.Output, cmd.Error)
+	_, err = d.conn.Exec(query, cmd.ID, cmd.DeviceID, cmd.Type, payloadJSON, cmd.Status, cmd.ExitCode, cmd.Output, cmd.Error, cmd.Actor)
 	return err
 }
 
@@ -583,7 +591,7 @@ func (d *DB) UpdateCommand(cmd *models.Command) error {
 
 func (d *DB) GetCommand(id string) (*models.Command, error) {
 	query := `
-		SELECT id, device_id, type, payload, status, exit_code, output, error, created_at, completed_at
+		SELECT id, device_id, type, payload, status, exit_code, output, error, actor, created_at, completed_at
 		FROM commands
 		WHERE id = $1
 	`
@@ -595,7 +603,7 @@ func (d *DB) GetCommand(id string) (*models.Command, error) {
 
 	err := row.Scan(
 		&cmd.ID, &cmd.DeviceID, &cmd.Type, &payloadBytes, &cmd.Status,
-		&cmd.ExitCode, &cmd.Output, &cmd.Error, &cmd.CreatedAt, &completedAt,
+		&cmd.ExitCode, &cmd.Output, &cmd.Error, &cmd.Actor, &cmd.CreatedAt, &completedAt,
 	)
 	if err == sql.ErrNoRows {
 		return nil, nil

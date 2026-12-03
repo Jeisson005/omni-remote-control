@@ -380,7 +380,18 @@ func (h *Hub) handleMessage(devConn *DeviceConn, msg *models.WSMessage) {
 	}
 }
 
+// ErrPaused is returned while remote control of the device is paused.
+var ErrPaused = fmt.Errorf("remote control is paused by Jeisson (omni panel); do not retry until he resumes it")
+
 func (h *Hub) SendCommand(cmd *models.Command, timeout time.Duration) (*models.Command, error) {
+	// The pause stops AI agents and scripts; the panel (Jeisson) keeps control.
+	if cmd.Actor != "panel" && h.db.IsPaused(cmd.DeviceID) {
+		cmd.Status = "blocked"
+		cmd.Error = ErrPaused.Error()
+		_ = h.db.InsertCommand(cmd)
+		return cmd, ErrPaused
+	}
+
 	h.clientsMu.RLock()
 	devConn, exists := h.clients[cmd.DeviceID]
 	h.clientsMu.RUnlock()
