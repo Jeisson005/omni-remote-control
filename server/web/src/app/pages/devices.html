@@ -93,8 +93,14 @@
             }
           </dd>
           <dt>Encendido</dt><dd>{{ uptime(d.telemetry?.uptime_seconds) }}</dd>
-          <dt>Hardware</dt><dd>{{ d.system_info?.cpu_cores || '?' }} núcleos · {{ bytes(d.system_info?.ram_total_bytes) }} RAM</dd>
-          <dt>Agente</dt><dd>{{ d.system_info?.agent_version || '—' }} · telemetría {{ ago(d.telemetry?.recorded_at) }}</dd>
+          @if (d.system_info?.cpu_cores || d.system_info?.ram_total_bytes) {
+            <dt>Hardware</dt><dd>{{ d.system_info?.cpu_cores || '?' }} núcleos · {{ bytes(d.system_info?.ram_total_bytes) }} RAM</dd>
+          }
+          @if (d.system_info?.agent_version) {
+            <dt>Agente</dt><dd>{{ d.system_info!.agent_version }} · telemetría {{ ago(d.telemetry?.recorded_at) }}</dd>
+          } @else {
+            <dt>Telemetría</dt><dd>{{ ago(d.telemetry?.recorded_at) }}</dd>
+          }
         </dl>
 
         <div class="actions">
