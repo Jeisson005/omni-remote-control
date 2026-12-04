@@ -1,0 +1,17 @@
+.device-filter { width: 15rem; }
+.search { width: 22rem; max-width: 100%; }
+.activity { table-layout: fixed; }
+.c-toggle { width: 2.5rem; }
+.c-time { width: 12.5rem; }
+.c-dev { width: 11rem; }
+.c-actor { width: 6rem; }
+.c-status { width: 10rem; }
+.c-dur { width: 6.5rem; text-align: right; }
+.row { cursor: pointer; }
+.row:hover td { background: var(--tui-background-neutral-1); }
+.right { text-align: right; }
+.detail td { background: var(--tui-background-base); }
+.detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 1rem; }
+pre.err { color: var(--tui-status-negative); }
+.more { display: flex; justify-content: center; margin-top: 1rem; }
+@media (max-width: 860px) { .detail-grid { grid-template-columns: 1fr; } .search { width: 100%; } }

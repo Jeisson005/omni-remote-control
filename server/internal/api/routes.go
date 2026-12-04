@@ -99,8 +99,8 @@ func (s *Server) authorize(next http.Handler) http.Handler {
 			// (Basic auth), so its writes must prove they come from the panel's
 			// own script: a header a cross-site form or image cannot send.
 			if actor == auth.ActorPanel && r.Method != http.MethodGet && r.Method != http.MethodHead &&
-				r.Header.Get("X-Omni-Panel") != "1" {
-				writeJSON(w, http.StatusForbidden, map[string]string{"error": "missing X-Omni-Panel header"})
+				r.Header.Get("X-Panel") != "1" {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": "missing X-Panel header"})
 				return
 			}
 			if r.URL.Path == "/mcp" {

@@ -1,6 +1,7 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
+import { errorText } from './kit/ui';
 
 export interface SystemInfo {
   cpu_model?: string; cpu_cores?: number; ram_total_bytes?: number; os_version?: string;
@@ -80,28 +81,3 @@ export class Api {
   revokeToken(id: string) { return this.send('DELETE', `/device-tokens/${encodeURIComponent(id)}`); }
 }
 
-export function errorText(e: any): string {
-  return e?.error?.error ?? e?.message ?? String(e);
-}
-
-// ---------- formatting shared by the pages ----------
-const fmtDateTime = new Intl.DateTimeFormat('es-CO', { dateStyle: 'short', timeStyle: 'medium' });
-export const fmtClock = new Intl.DateTimeFormat('es-CO', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-export const dateTime = (iso?: string) => (iso ? fmtDateTime.format(new Date(iso)) : '—');
-
-export function ago(iso?: string): string {
-  if (!iso) return '—';
-  const s = (Date.now() - new Date(iso).getTime()) / 1000;
-  if (s < 60) return 'hace segundos';
-  if (s < 3600) return `hace ${Math.round(s / 60)} min`;
-  if (s < 86400) return `hace ${Math.round(s / 3600)} h`;
-  return `hace ${Math.round(s / 86400)} d`;
-}
-
-export function bytes(n?: number): string {
-  if (!n) return '—';
-  const u = ['B', 'KB', 'MB', 'GB', 'TB'];
-  let i = 0;
-  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
-  return `${n.toFixed(n < 10 && i > 0 ? 1 : 0)} ${u[i]}`;
-}

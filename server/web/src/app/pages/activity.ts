@@ -1,54 +1,45 @@
 import { Component, OnDestroy, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { JsonPipe } from '@angular/common';
-import { ButtonModule } from 'primeng/button';
-import { IconFieldModule } from 'primeng/iconfield';
-import { InputIconModule } from 'primeng/inputicon';
-import { InputTextModule } from 'primeng/inputtext';
-import { SelectModule } from 'primeng/select';
-import { TableModule } from 'primeng/table';
-import { TagModule } from 'primeng/tag';
-import { TooltipModule } from 'primeng/tooltip';
-import { MessageService } from 'primeng/api';
-import { Api, Command, dateTime, errorText } from '../api';
+import { TuiButton, TuiDataList, TuiHint, TuiIcon, TuiInput, TuiLoader, TuiTextfield } from '@taiga-ui/core';
+import { TuiBadge, TuiChevron, TuiDataListWrapper, TuiSegmented, TuiSelect } from '@taiga-ui/kit';
+import { TuiTable } from '@taiga-ui/addon-table';
+import { Api, Command } from '../api';
+import { Ui, dateTime } from '../kit/ui';
 
-type Severity = 'success' | 'info' | 'warn' | 'danger' | 'secondary' | 'contrast';
 const PAGE = 60;
-
-const ACTORS: Record<string, { label: string; icon: string; severity: Severity }> = {
-  mcp: { label: 'IA', icon: 'pi pi-sparkles', severity: 'info' },
-  rest: { label: 'API', icon: 'pi pi-code', severity: 'warn' },
-  panel: { label: 'Panel', icon: 'pi pi-user', severity: 'success' },
+const ACTORS: Record<string, { label: string; tone: string }> = {
+  mcp: { label: 'IA', tone: 'info' },
+  rest: { label: 'API', tone: 'warning' },
+  panel: { label: 'Panel', tone: 'positive' },
 };
 
 @Component({
   selector: 'app-activity',
-  imports: [FormsModule, JsonPipe, ButtonModule, IconFieldModule, InputIconModule, InputTextModule, SelectModule, TableModule, TagModule, TooltipModule],
+  imports: [FormsModule, JsonPipe, TuiInput, TuiButton, TuiDataList, TuiHint, TuiIcon, TuiLoader, TuiTextfield, TuiBadge, TuiChevron,
+    TuiDataListWrapper, TuiSegmented, TuiSelect, TuiTable],
   templateUrl: './activity.html',
-  styleUrl: './activity.scss',
+  styleUrl: './activity.less',
 })
 export class ActivityPage implements OnDestroy {
   protected api = inject(Api);
-  private toast = inject(MessageService);
+  private ui = inject(Ui);
   protected readonly dateTime = dateTime;
-  protected readonly actors = ACTORS;
 
   protected rows = signal<Command[]>([]);
   protected loading = signal(true);
   protected hasMore = signal(false);
-  protected expanded: Record<string, boolean> = {};
+  protected open = signal<Set<string>>(new Set());
 
-  protected deviceFilter = signal<string>('');
-  protected actorFilter = signal<string>('');
+  protected readonly allDevices = 'Todos los equipos';
+  protected deviceName = this.allDevices;
+  protected deviceItems = computed(() => [this.allDevices, ...this.api.devices().map((d) => d.name)]);
+  protected actorIndex = signal(0);
+  protected readonly actorKeys = ['', 'mcp', 'rest', 'panel'];
   protected text = signal('');
 
-  protected deviceOptions = computed(() => [{ label: 'Todos los equipos', value: '' },
-    ...this.api.devices().map((d) => ({ label: d.name, value: d.id }))]);
-  protected actorOptions = [{ label: 'Todos los orígenes', value: '' },
-    ...Object.entries(ACTORS).map(([value, a]) => ({ label: a.label + (value === 'mcp' ? ' (MCP)' : ''), value }))];
-
   protected filtered = computed(() => {
-    const actor = this.actorFilter();
+    const actor = this.actorKeys[this.actorIndex()];
     const q = this.text().trim().toLowerCase();
     return this.rows().filter((c) => (!actor || c.actor === actor) &&
       (!q || `${this.summary(c)} ${c.output ?? ''} ${c.error ?? ''} ${JSON.stringify(c.payload ?? {})}`.toLowerCase().includes(q)));
@@ -58,32 +49,40 @@ export class ActivityPage implements OnDestroy {
 
   constructor() { this.load(); }
 
+  private deviceId(): string | undefined {
+    return this.api.devices().find((d) => d.name === this.deviceName)?.id;
+  }
+
   async load(more = false): Promise<void> {
-    if (!more) this.loading.set(this.rows().length === 0);
+    if (!more && this.rows().length === 0) this.loading.set(true);
     try {
       const before = more ? this.rows().at(-1)?.created_at : undefined;
-      const page = await this.api.commands({ deviceId: this.deviceFilter() || undefined, before, limit: PAGE });
+      const page = await this.api.commands({ deviceId: this.deviceId(), before, limit: PAGE });
       this.rows.set(more ? [...this.rows(), ...page] : page);
       this.hasMore.set(page.length === PAGE);
     } catch (e) {
-      this.toast.add({ severity: 'error', summary: 'Actividad', detail: errorText(e), life: 6000 });
+      this.ui.error('Actividad', e);
     } finally {
       this.loading.set(false);
     }
   }
 
-  setDevice(id: string): void { this.deviceFilter.set(id); this.rows.set([]); this.load(); }
+  setDevice(name: string): void { this.deviceName = name || this.allDevices; this.rows.set([]); this.load(); }
 
-  actor(c: Command) { return ACTORS[c.actor] ?? { label: c.actor || '—', icon: 'pi pi-question', severity: 'secondary' as Severity }; }
+  toggle(id: string): void {
+    this.open.update((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  }
 
-  status(c: Command): { label: string; severity: Severity } {
+  actor(c: Command) { return ACTORS[c.actor] ?? { label: c.actor || '—', tone: 'neutral' }; }
+
+  status(c: Command): { label: string; tone: string } {
     switch (c.status) {
-      case 'completed': return c.exit_code === 0 ? { label: 'ok', severity: 'success' } : { label: `salida ${c.exit_code}`, severity: 'warn' };
-      case 'failed': return { label: 'falló', severity: 'danger' };
-      case 'timeout': return { label: 'sin respuesta', severity: 'danger' };
-      case 'blocked': return { label: 'bloqueado (pausa)', severity: 'warn' };
-      case 'pending': return { label: 'en curso', severity: 'info' };
-      default: return { label: c.status, severity: 'secondary' };
+      case 'completed': return c.exit_code === 0 ? { label: 'ok', tone: 'positive' } : { label: `salida ${c.exit_code}`, tone: 'warning' };
+      case 'failed': return { label: 'falló', tone: 'negative' };
+      case 'timeout': return { label: 'sin respuesta', tone: 'negative' };
+      case 'blocked': return { label: 'bloqueado (pausa)', tone: 'warning' };
+      case 'pending': return { label: 'en curso', tone: 'info' };
+      default: return { label: c.status, tone: 'neutral' };
     }
   }
 

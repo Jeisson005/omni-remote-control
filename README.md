@@ -35,7 +35,7 @@ Hay dos credenciales, ambas como `Authorization: Bearer <secreto>`:
 
 Para supervisar a las IAs, protegido con la contraseña compartida de nginx (`nginx/auth/.htpasswd`); nginx agrega la llave del panel por detrás, así que nunca llega al navegador.
 
-Código en `server/web/`: **Angular 21 + PrimeNG 21.1.10** (tema Aura oscuro). PrimeNG está fijado en 21.1.10 a propósito: es la última versión MIT; desde la 22 PrimeNG ("PrimeUI") exige una llave de licencia (gratuita para personas y empresas pequeñas, en primeui.dev) y sin ella muestra un aviso. El Dockerfile compila el panel con Node y lo incluye en el binario de Go (`go:embed`); rutas con hash (`#/actividad`) porque el servidor solo sirve archivos.
+Código en `server/web/`: **Angular 22 + Taiga UI 5** (Apache-2.0, tema oscuro), el mismo stack y la misma base (`src/app/kit/`, `src/styles.less`) que los demás paneles propios (MCP Gateway, Steel, Headscale). El Dockerfile compila el panel con Node y lo incluye en el binario de Go (`go:embed`); rutas con hash (`#/actividad`) porque el servidor solo sirve archivos. Fuentes del sistema (sin Google Fonts) para que funcione con la CSP estricta.
 
 ```bash
 cd server/web && npm ci && npx ng build     # -> dist/browser (lo que embebe web.go)
@@ -47,7 +47,7 @@ npx ng serve --proxy-config ...             # desarrollo, con un proxy que agreg
 - **Pausa:** general o por equipo. Mientras está activa, el servidor rechaza los comandos de los agentes de IA y de la API (quedan en el historial como *bloqueado*); el panel conserva el control.
 - **Llaves:** crear la de un equipo nuevo (se muestra una vez) y revocarlas.
 
-Las escrituras del panel exigen la cabecera `X-Omni-Panel: 1` (protección CSRF: la contraseña Basic la envía el navegador sola). vhost: `location /` y `location /api/` hacia el servidor con `auth_basic` e `include /etc/nginx/auth/omni_panel.secret;` (generado con `scripts/panel_nginx_key.sh`), sin publicar `/mcp` ni `/ws/devices`.
+Las escrituras del panel exigen la cabecera `X-Panel: 1` (protección CSRF: la contraseña Basic la envía el navegador sola). vhost: `location /` y `location /api/` hacia el servidor con `auth_basic` e `include /etc/nginx/auth/omni_panel.secret;` (generado con `scripts/panel_nginx_key.sh`), sin publicar `/mcp` ni `/ws/devices`.
 
 ### Servidor (VPS)
 

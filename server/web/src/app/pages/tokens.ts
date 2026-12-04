@@ -1,25 +1,20 @@
 import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ButtonModule } from 'primeng/button';
-import { DialogModule } from 'primeng/dialog';
-import { InputTextModule } from 'primeng/inputtext';
-import { MessageModule } from 'primeng/message';
-import { TableModule } from 'primeng/table';
-import { TagModule } from 'primeng/tag';
-import { TooltipModule } from 'primeng/tooltip';
-import { ConfirmationService, MessageService } from 'primeng/api';
-import { Api, DeviceToken, ago, dateTime, errorText } from '../api';
+import { TuiButton, TuiDialog, TuiHint, TuiInput, TuiLoader, TuiNotification, TuiTextfield } from '@taiga-ui/core';
+import { TuiBadge, TuiButtonLoading } from '@taiga-ui/kit';
+import { TuiTable } from '@taiga-ui/addon-table';
+import { Api, DeviceToken } from '../api';
+import { Ui, ago, dateTime } from '../kit/ui';
 
 @Component({
   selector: 'app-tokens',
-  imports: [FormsModule, ButtonModule, DialogModule, InputTextModule, MessageModule, TableModule, TagModule, TooltipModule],
+  imports: [TuiButtonLoading, TuiInput, FormsModule, TuiButton, TuiDialog, TuiHint, TuiLoader, TuiNotification, TuiTextfield, TuiBadge, TuiTable],
   templateUrl: './tokens.html',
-  styleUrl: './tokens.scss',
+  styleUrl: './tokens.less',
 })
 export class TokensPage {
   protected api = inject(Api);
-  private toast = inject(MessageService);
-  private confirm = inject(ConfirmationService);
+  protected ui = inject(Ui);
   protected readonly ago = ago;
   protected readonly dateTime = dateTime;
 
@@ -36,7 +31,7 @@ export class TokensPage {
     try {
       this.tokens.set(await this.api.tokens());
     } catch (e) {
-      this.toast.add({ severity: 'error', summary: 'Llaves', detail: errorText(e), life: 6000 });
+      this.ui.error('Llaves', e);
     } finally {
       this.loading.set(false);
     }
@@ -53,41 +48,20 @@ export class TokensPage {
       this.createdOpen = true;
       await this.load();
     } catch (e) {
-      this.toast.add({ severity: 'error', summary: 'No se pudo crear la llave', detail: errorText(e), life: 6000 });
+      this.ui.error('No se pudo crear la llave', e);
     } finally {
       this.creating.set(false);
     }
   }
 
-  async copy(text: string): Promise<void> {
+  async revoke(t: DeviceToken): Promise<void> {
+    if (!(await this.ui.confirm(`Revocar «${t.name}»`, 'El equipo se desconecta al instante y necesitará una llave nueva.', 'Revocar'))) return;
     try {
-      await navigator.clipboard.writeText(text);
-      this.toast.add({ severity: 'success', summary: 'Llave copiada', life: 2000 });
-    } catch {
-      this.toast.add({ severity: 'warn', summary: 'Selecciónala y cópiala a mano', life: 4000 });
+      await this.api.revokeToken(t.id);
+      this.ui.toast(`Llave «${t.name}» revocada`, 'positive');
+      await Promise.all([this.load(), this.api.refreshDevices()]);
+    } catch (e) {
+      this.ui.error('No se pudo revocar', e);
     }
-  }
-
-  closeCreated(): void { this.created.set(null); }
-
-  revoke(t: DeviceToken): void {
-    this.confirm.confirm({
-      header: `Revocar «${t.name}»`,
-      message: 'El equipo se desconecta al instante y necesitará una llave nueva.',
-      icon: 'pi pi-exclamation-triangle',
-      acceptLabel: 'Revocar',
-      rejectLabel: 'Cancelar',
-      acceptButtonProps: { severity: 'danger' },
-      rejectButtonProps: { severity: 'secondary', outlined: true },
-      accept: async () => {
-        try {
-          await this.api.revokeToken(t.id);
-          this.toast.add({ severity: 'success', summary: `Llave «${t.name}» revocada`, life: 3000 });
-          await Promise.all([this.load(), this.api.refreshDevices()]);
-        } catch (e) {
-          this.toast.add({ severity: 'error', summary: 'No se pudo revocar', detail: errorText(e), life: 6000 });
-        }
-      },
-    });
   }
 }

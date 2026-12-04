@@ -1,0 +1,24 @@
+.loading { margin: 4rem auto; display: block; }
+.big { font-size: 2.5rem; }
+.device { display: flex; flex-direction: column; gap: 1rem; transition: opacity 0.2s; }
+.device.offline { opacity: 0.7; }
+.kit-card-head { margin-bottom: 0; }
+.title { display: flex; gap: 0.75rem; align-items: center; min-width: 0; }
+.os {
+  display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border-radius: 0.75rem; flex: none;
+  background: color-mix(in srgb, var(--tui-background-accent-1) 18%, transparent); color: var(--tui-text-action);
+}
+.badges { display: flex; gap: 0.375rem; flex-wrap: wrap; justify-content: flex-end; }
+.metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.625rem; }
+.metric { background: var(--tui-background-neutral-1); border-radius: 0.75rem; padding: 0.625rem 0.75rem 0.75rem; display: flex; flex-direction: column; gap: 0.25rem; }
+.metric .label { color: var(--tui-text-secondary); font: var(--tui-typography-body-s); }
+.metric .value { font: var(--tui-typography-heading-h6); font-size: 1.125rem; font-variant-numeric: tabular-nums; display: flex; align-items: center; gap: 0.25rem; }
+.metric progress { margin-top: 0.25rem; color: var(--tui-background-accent-1); }
+.metric progress.hot { color: var(--tui-status-warning); }
+.charging { color: var(--tui-status-warning); font-size: 1rem; }
+.actions { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; margin-top: auto; }
+.screenshot { max-width: min(1400px, 88vw); width: 100%; height: auto; display: block; border-radius: 0.5rem; border: 1px solid var(--tui-border-normal); transition: opacity 0.2s; }
+.screenshot.dim { opacity: 0.5; }
+.dialog-foot { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-top: 1rem; flex-wrap: wrap; }
+.error { color: var(--tui-status-negative); display: flex; gap: 0.5rem; align-items: center; }
+.events { max-height: 60vh; }

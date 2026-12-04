@@ -1,0 +1,68 @@
+/* Panel kit (shared by every panel): dark Taiga theme, system fonts (no external
+   font request, so a strict CSP works), common shell layout. */
+:root {
+  --tui-typography-family-text: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Ubuntu, sans-serif;
+  --tui-typography-family-display: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, Ubuntu, sans-serif;
+  --kit-mono: ui-monospace, 'JetBrains Mono', 'Cascadia Code', Menlo, monospace;
+  --kit-max: 1480px;
+}
+html, body { margin: 0; min-height: 100%; }
+body { background: var(--tui-background-base); }
+
+.kit-mono { font-family: var(--kit-mono); font-size: 0.8125rem; }
+.kit-muted { color: var(--tui-text-secondary); }
+.kit-small { font: var(--tui-typography-body-s); }
+.kit-nowrap { white-space: nowrap; }
+.kit-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Shell */
+.kit-topbar {
+  position: sticky; top: 0; z-index: 10;
+  display: flex; align-items: center; gap: 1.5rem;
+  padding: 0.75rem 1.5rem;
+  background: color-mix(in srgb, var(--tui-background-base) 88%, transparent);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--tui-border-normal);
+}
+.kit-brand { display: flex; align-items: center; gap: 0.75rem; min-width: 13rem; }
+.kit-brand h1 { margin: 0; font: var(--tui-typography-heading-h6); }
+.kit-brand p { margin: 0; font: var(--tui-typography-body-s); color: var(--tui-text-secondary); }
+.kit-brand img { width: 2rem; height: 2rem; }
+.kit-nav { flex: 1; min-width: 0; }
+.kit-actions { display: flex; align-items: center; gap: 0.75rem; }
+.kit-banner { padding: 0.75rem 1.5rem 0; max-width: var(--kit-max); margin: 0 auto; }
+.kit-main { padding: 1.25rem 1.5rem 3rem; max-width: var(--kit-max); margin: 0 auto; }
+
+/* Building blocks */
+.kit-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(22rem, 1fr)); gap: 1rem; }
+.kit-grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(24rem, 1fr)); gap: 1rem; }
+.kit-card {
+  background: var(--tui-background-elevation-1);
+  border: 1px solid var(--tui-border-normal);
+  border-radius: 1rem;
+  padding: 1.25rem;
+}
+.kit-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.75rem; margin-bottom: 1rem; }
+.kit-card-head h3 { margin: 0; font: var(--tui-typography-heading-h6); font-size: 1rem; }
+.kit-toolbar { display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: center; margin-bottom: 1rem; }
+.kit-spacer { flex: 1; }
+.kit-facts { display: grid; grid-template-columns: auto 1fr; gap: 0.375rem 1rem; margin: 0; font: var(--tui-typography-body-s); }
+.kit-facts dt { color: var(--tui-text-secondary); }
+.kit-facts dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kit-empty { text-align: center; padding: 3rem 1rem; color: var(--tui-text-secondary); }
+.kit-table-wrap { border: 1px solid var(--tui-border-normal); border-radius: 1rem; overflow: auto; background: var(--tui-background-elevation-1); }
+.kit-table-wrap table { width: 100%; }
+pre.kit-out {
+  margin: 0.25rem 0 0.75rem; padding: 0.75rem;
+  background: var(--tui-background-base); border: 1px solid var(--tui-border-normal); border-radius: 0.5rem;
+  font-family: var(--kit-mono); font-size: 0.75rem;
+  white-space: pre-wrap; word-break: break-word; max-height: 22rem; overflow: auto;
+}
+
+@media (max-width: 860px) {
+  .kit-topbar { flex-wrap: wrap; gap: 0.75rem; padding: 0.625rem 0.875rem; }
+  .kit-nav { order: 3; width: 100%; flex: none; }
+  .kit-brand { min-width: 0; flex: 1; }
+  .kit-main { padding: 1rem 0.875rem 2.5rem; }
+  .kit-grid, .kit-grid-2 { grid-template-columns: 1fr; }
+}

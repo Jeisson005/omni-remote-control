@@ -1,44 +1,45 @@
-<div class="intro">
-  <form class="create" (ngSubmit)="create()">
-    <input pInputText name="name" [(ngModel)]="name" placeholder="Nombre del equipo nuevo (p. ej. celular)" maxlength="80" required />
-    <p-button type="submit" label="Crear llave" icon="pi pi-plus" [loading]="creating()" [disabled]="!name.trim()" />
-  </form>
-  <p class="muted small">Cada llave se ata al primer equipo que la usa y solo se muestra una vez. Revocarla desconecta el equipo.</p>
-</div>
+<form class="kit-toolbar" (ngSubmit)="create()">
+  <tui-textfield class="name" tuiTextfieldSize="m">
+    <input tuiInput name="name" [(ngModel)]="name" placeholder="Nombre del equipo nuevo (p. ej. celular)" maxlength="80" />
+  </tui-textfield>
+  <button tuiButton type="submit" size="m" iconStart="@tui.plus" [loading]="creating()" [disabled]="!name.trim()">Crear llave</button>
+</form>
+<p class="kit-small kit-muted hint">Cada llave se ata al primer equipo que la usa y solo se muestra una vez. Revocarla desconecta el equipo.</p>
 
-<p-table [value]="tokens()" [loading]="loading()" styleClass="tokens" size="small" [rowHover]="true">
-  <ng-template #header>
-    <tr><th>Nombre</th><th>Equipo</th><th>Creada</th><th>Último uso</th><th>Estado</th><th style="width: 7rem"></th></tr>
-  </ng-template>
-  <ng-template #body let-t>
-    <tr [class.revoked]="t.revoked_at">
-      <td class="name">{{ t.name }}</td>
-      <td>
-        @if (t.device_id) { {{ api.deviceName(t.device_id) }} } @else { <span class="muted">sin usar</span> }
-      </td>
-      <td class="mono">{{ dateTime(t.created_at) }}</td>
-      <td [pTooltip]="t.last_used_at ? dateTime(t.last_used_at) : ''">{{ ago(t.last_used_at) }}</td>
-      <td>
-        @if (t.revoked_at) { <p-tag severity="secondary" value="Revocada" [rounded]="true" /> }
-        @else { <p-tag severity="success" value="Activa" [rounded]="true" /> }
-      </td>
-      <td class="right">
-        @if (!t.revoked_at) {
-          <p-button label="Revocar" icon="pi pi-ban" severity="danger" size="small" [text]="true" (onClick)="revoke(t)" />
+<tui-loader [loading]="loading()" [overlay]="true">
+  <div class="kit-table-wrap">
+    <table tuiTable size="m">
+      <thead><tr><th tuiTh>Nombre</th><th tuiTh>Equipo</th><th tuiTh>Creada</th><th tuiTh>Último uso</th><th tuiTh>Estado</th><th tuiTh></th></tr></thead>
+      <tbody>
+        @for (t of tokens(); track t.id) {
+          <tr [class.revoked]="t.revoked_at">
+            <td tuiTd class="strong">{{ t.name }}</td>
+            <td tuiTd>@if (t.device_id) { {{ api.deviceName(t.device_id) }} } @else { <span class="kit-muted">sin usar</span> }</td>
+            <td tuiTd class="kit-mono kit-nowrap">{{ dateTime(t.created_at) }}</td>
+            <td tuiTd [tuiHint]="t.last_used_at ? dateTime(t.last_used_at) : null">{{ ago(t.last_used_at) }}</td>
+            <td tuiTd>
+              @if (t.revoked_at) { <span tuiBadge appearance="neutral">Revocada</span> } @else { <span tuiBadge appearance="positive">Activa</span> }
+            </td>
+            <td tuiTd class="right">
+              @if (!t.revoked_at) {
+                <button tuiButton size="xs" appearance="flat-destructive" iconStart="@tui.ban" (click)="revoke(t)">Revocar</button>
+              }
+            </td>
+          </tr>
+        } @empty {
+          <tr><td tuiTd colspan="6" class="kit-empty">No hay llaves.</td></tr>
         }
-      </td>
-    </tr>
-  </ng-template>
-  <ng-template #emptymessage><tr><td colspan="6" class="empty">No hay llaves.</td></tr></ng-template>
-</p-table>
+      </tbody>
+    </table>
+  </div>
+</tui-loader>
 
-<p-dialog [(visible)]="createdOpen" [modal]="true" [closable]="true" (onHide)="closeCreated()" [style]="{ width: 'min(680px, 94vw)' }"
-  [header]="'Llave para «' + (created()?.name ?? '') + '»'">
+<ng-template [(tuiDialog)]="createdOpen" [tuiDialogOptions]="{ label: 'Llave para «' + (created()?.name ?? '') + '»', size: 'm' }">
   @if (created(); as c) {
-    <p-message severity="warn" icon="pi pi-exclamation-triangle">Cópiala ahora: no se vuelve a mostrar.</p-message>
+    <div tuiNotification appearance="warning">Cópiala ahora: no se vuelve a mostrar.</div>
     <div class="token-box">
       <code>{{ c.token }}</code>
-      <p-button icon="pi pi-copy" label="Copiar" (onClick)="copy(c.token)" />
+      <button tuiButton size="s" iconStart="@tui.copy" (click)="ui.copy(c.token)">Copiar</button>
     </div>
     <h4>Cómo usarla</h4>
     <ul class="howto">
@@ -47,4 +48,4 @@
       <li><strong>Android:</strong> pégala en la app con la URL <code>https://orc.jeisson.top</code></li>
     </ul>
   }
-</p-dialog>
+</ng-template>
