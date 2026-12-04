@@ -122,9 +122,14 @@ func Call(ctx context.Context, tool string, args map[string]any) (json.RawMessag
 	return nil, errors.New("empty reply from the browse relay")
 }
 
+// Status mirrors the relay's status tool: the browser's state is nested under
+// "extension".
 type Status struct {
-	Connected        bool `json:"connected"`
-	BrowserConnected bool `json:"browserConnected"`
+	Connected bool `json:"connected"`
+	Extension struct {
+		Connected        bool `json:"connected"`
+		BrowserConnected bool `json:"browserConnected"`
+	} `json:"extension"`
 }
 
 // Available reports whether the relay answers and the browser is connected
@@ -140,7 +145,7 @@ func Available() bool {
 	if json.Unmarshal(raw, &st) != nil {
 		return false
 	}
-	return st.Connected && st.BrowserConnected
+	return st.Connected && st.Extension.Connected && st.Extension.BrowserConnected
 }
 
 // Execute runs a "browser" command from the server:
