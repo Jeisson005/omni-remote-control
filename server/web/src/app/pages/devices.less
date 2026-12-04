@@ -56,15 +56,17 @@
 .dlg-h { margin: 0.75rem 0 0.375rem; font: var(--tui-typography-body-m); font-weight: 600; }
 .wins { margin: 0; padding-left: 1.125rem; max-height: 12rem; overflow: auto; font: var(--tui-typography-body-s); }
 
-/* What the client can do: four capability icons (on = available) */
+/* What the client can do: four capability icons — green = yes, amber = partial, dim = no */
 .caps { display: flex; gap: 0.5rem; }
 .cap {
   display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 0.5rem;
   background: var(--tui-background-neutral-1); color: var(--tui-text-secondary); opacity: 0.4;
 }
-.cap.on { opacity: 1; color: var(--tui-text-action); background: color-mix(in srgb, var(--tui-background-accent-1) 14%, transparent); }
+.cap.yes { opacity: 1; color: var(--tui-status-positive); background: color-mix(in srgb, var(--tui-status-positive) 14%, transparent); }
+.cap.partial { opacity: 1; color: var(--tui-status-warning); background: color-mix(in srgb, var(--tui-status-warning) 14%, transparent); }
 .cap tui-icon { font-size: 1rem; }
 .caps-labels { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }
 .cap-label { display: inline-flex; align-items: center; gap: 0.375rem; font: var(--tui-typography-body-s); }
 .cap-label.off { color: var(--tui-text-secondary); }
+.cap-label.partial strong { color: var(--tui-status-warning); }
 .cap-label tui-icon { font-size: 0.875rem; }

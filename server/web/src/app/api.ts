@@ -7,7 +7,7 @@ export interface SystemInfo {
   cpu_model?: string; cpu_cores?: number; ram_total_bytes?: number; disk_total_bytes?: number; os_version?: string;
   kernel_version?: string; arch?: string; ip_address?: string; mac_address?: string; timezone?: string;
   agent_version?: string; public_ip?: string; network_name?: string;
-  capabilities?: string[] | null;
+  capabilities?: Record<string, string> | null;
 }
 export interface WindowInfo { id: string; title: string; class?: string; }
 export interface ProcessInfo { pid: number; name: string; cpu: number; memory: number; }

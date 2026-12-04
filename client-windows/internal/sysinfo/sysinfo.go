@@ -27,7 +27,7 @@ type SystemInfo struct {
 	PublicIP       string    `json:"public_ip,omitempty"`
 	NetworkName    string    `json:"network_name,omitempty"`
 	UptimeSeconds  uint64    `json:"uptime_seconds,omitempty"`
-	Capabilities   []string  `json:"capabilities,omitempty"`
+	Capabilities   map[string]string `json:"capabilities,omitempty"`
 	UpdatedAt      time.Time `json:"updated_at"`
 }
 
@@ -36,7 +36,9 @@ func Collect(deviceID, agentVersion string) *SystemInfo {
 		DeviceID:      deviceID,
 		Arch:          runtime.GOARCH,
 		AgentVersion:  agentVersion,
-		Capabilities: []string{"shell", "gui_programmatic", "gui_visual"},
+		Capabilities: map[string]string{
+			"shell": "yes", "gui_structured": "partial", "gui_visual": "yes", "browser": "no",
+		},
 		UpdatedAt:     time.Now().UTC(),
 		Timezone:      time.Now().Location().String(),
 		CPUCores:      runtime.NumCPU(),
