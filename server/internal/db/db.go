@@ -154,6 +154,7 @@ func (d *DB) migrate() error {
 		`ALTER TABLE telemetry_metrics ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;`,
 		`ALTER TABLE telemetry_metrics ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;`,
 		`ALTER TABLE telemetry_metrics ADD COLUMN IF NOT EXISTS accuracy_m DOUBLE PRECISION;`,
+		`ALTER TABLE device_system_info ADD COLUMN IF NOT EXISTS capabilities JSONB;`,
 		`ALTER TABLE commands ADD COLUMN IF NOT EXISTS actor VARCHAR(32) NOT NULL DEFAULT '';`,
 		`CREATE INDEX IF NOT EXISTS idx_commands_created ON commands(created_at DESC);`,
 		// Remote-control pause: scope 'all' or 'device:<id>'.
@@ -233,8 +234,8 @@ func (d *DB) UpsertSystemInfo(info *models.DeviceSystemInfo) error {
 		INSERT INTO device_system_info (
 			device_id, cpu_model, cpu_cores, ram_total_bytes, disk_total_bytes,
 			os_version, kernel_version, arch, ip_address, mac_address, timezone, agent_version,
-			public_ip, network_name, uptime_seconds, control_mode, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW())
+			public_ip, network_name, uptime_seconds, control_mode, capabilities, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, NOW())
 		ON CONFLICT (device_id) DO UPDATE SET
 			cpu_model = EXCLUDED.cpu_model,
 			cpu_cores = EXCLUDED.cpu_cores,
@@ -251,13 +252,18 @@ func (d *DB) UpsertSystemInfo(info *models.DeviceSystemInfo) error {
 			network_name = COALESCE(NULLIF(EXCLUDED.network_name, ''), device_system_info.network_name),
 			uptime_seconds = EXCLUDED.uptime_seconds,
 			control_mode = COALESCE(NULLIF(EXCLUDED.control_mode, ''), device_system_info.control_mode),
+			capabilities = COALESCE(NULLIF(EXCLUDED.capabilities, 'null'::jsonb), device_system_info.capabilities),
 			updated_at = NOW();
 	`
-	_, err := d.conn.Exec(query,
+	capsJSON, err := json.Marshal(info.Capabilities)
+	if err != nil {
+		capsJSON = []byte("null")
+	}
+	_, err = d.conn.Exec(query,
 		info.DeviceID, info.CPUModel, info.CPUCores, info.RAMTotalBytes, info.DiskTotalBytes,
 		info.OSVersion, info.KernelVersion, info.Arch, info.IPAddress, info.MACAddress,
 		info.Timezone, info.AgentVersion, info.PublicIP, info.NetworkName, info.UptimeSeconds,
-		info.ControlMode,
+		info.ControlMode, capsJSON,
 	)
 	return err
 }
@@ -390,7 +396,7 @@ func (d *DB) GetDevices() ([]models.Device, error) {
 		SELECT d.id, d.name, d.hostname, d.os, d.platform, d.status, d.first_seen_at, d.last_seen_at,
 		       s.cpu_model, s.cpu_cores, s.ram_total_bytes, s.disk_total_bytes,
 		       s.os_version, s.kernel_version, s.arch, s.ip_address, s.mac_address, s.timezone, s.agent_version,
-		       s.public_ip, s.network_name, s.uptime_seconds, s.control_mode, s.updated_at
+		       s.public_ip, s.network_name, s.uptime_seconds, s.control_mode, s.capabilities, s.updated_at
 		FROM devices d
 		LEFT JOIN device_system_info s ON d.id = s.device_id
 		ORDER BY d.last_seen_at DESC
@@ -409,13 +415,14 @@ func (d *DB) GetDevices() ([]models.Device, error) {
 			cpuModel, osVersion, kernelVersion, arch, ip, mac, timezone, agentVer, pubIP, netName, controlMode sql.NullString
 			cpuCores, ramTotal, diskTotal, uptimeSec                                                           sql.NullInt64
 			sysUpdatedAt                                                                                       sql.NullTime
+			capsJSON                                                                                           []byte
 		)
 
 		err := rows.Scan(
 			&dev.ID, &dev.Name, &dev.Hostname, &dev.OS, &dev.Platform, &dev.Status, &dev.FirstSeenAt, &dev.LastSeenAt,
 			&cpuModel, &cpuCores, &ramTotal, &diskTotal,
 			&osVersion, &kernelVersion, &arch, &ip, &mac, &timezone, &agentVer,
-			&pubIP, &netName, &uptimeSec, &controlMode, &sysUpdatedAt,
+			&pubIP, &netName, &uptimeSec, &controlMode, &capsJSON, &sysUpdatedAt,
 		)
 		if err != nil {
 			return nil, err
@@ -438,6 +445,12 @@ func (d *DB) GetDevices() ([]models.Device, error) {
 			s.NetworkName = netName.String
 			s.UptimeSeconds = uint64(uptimeSec.Int64)
 			s.ControlMode = controlMode.String
+			if len(capsJSON) > 0 {
+				_ = json.Unmarshal(capsJSON, &s.Capabilities)
+			}
+			if len(capsJSON) > 0 {
+				_ = json.Unmarshal(capsJSON, &s.Capabilities)
+			}
 			s.UpdatedAt = sysUpdatedAt.Time
 			dev.SystemInfo = &s
 		}
@@ -453,7 +466,7 @@ func (d *DB) GetDevice(id string) (*models.Device, error) {
 		SELECT d.id, d.name, d.hostname, d.os, d.platform, d.status, d.first_seen_at, d.last_seen_at,
 		       s.cpu_model, s.cpu_cores, s.ram_total_bytes, s.disk_total_bytes,
 		       s.os_version, s.kernel_version, s.arch, s.ip_address, s.mac_address, s.timezone, s.agent_version,
-		       s.public_ip, s.network_name, s.uptime_seconds, s.control_mode, s.updated_at
+		       s.public_ip, s.network_name, s.uptime_seconds, s.control_mode, s.capabilities, s.updated_at
 		FROM devices d
 		LEFT JOIN device_system_info s ON d.id = s.device_id
 		WHERE d.id = $1
@@ -466,13 +479,14 @@ func (d *DB) GetDevice(id string) (*models.Device, error) {
 		cpuModel, osVersion, kernelVersion, arch, ip, mac, timezone, agentVer, pubIP, netName, controlMode sql.NullString
 		cpuCores, ramTotal, diskTotal, uptimeSec                                                           sql.NullInt64
 		sysUpdatedAt                                                                                       sql.NullTime
+		capsJSON                                                                                           []byte
 	)
 
 	err := row.Scan(
 		&dev.ID, &dev.Name, &dev.Hostname, &dev.OS, &dev.Platform, &dev.Status, &dev.FirstSeenAt, &dev.LastSeenAt,
 		&cpuModel, &cpuCores, &ramTotal, &diskTotal,
 		&osVersion, &kernelVersion, &arch, &ip, &mac, &timezone, &agentVer,
-		&pubIP, &netName, &uptimeSec, &controlMode, &sysUpdatedAt,
+		&pubIP, &netName, &uptimeSec, &controlMode, &capsJSON, &sysUpdatedAt,
 	)
 	if err == sql.ErrNoRows {
 		return nil, nil

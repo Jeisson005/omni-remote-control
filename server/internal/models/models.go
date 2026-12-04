@@ -57,23 +57,26 @@ type SmsMessage struct {
 }
 
 type DeviceSystemInfo struct {
-	DeviceID       string    `json:"device_id"`
-	CPUModel       string    `json:"cpu_model"`
-	CPUCores       int       `json:"cpu_cores"`
-	RAMTotalBytes  uint64    `json:"ram_total_bytes"`
-	DiskTotalBytes uint64    `json:"disk_total_bytes"`
-	OSVersion      string    `json:"os_version"`
-	KernelVersion  string    `json:"kernel_version"`
-	Arch           string    `json:"arch"`
-	IPAddress      string    `json:"ip_address"`
-	MACAddress     string    `json:"mac_address"`
-	Timezone       string    `json:"timezone"`
-	AgentVersion   string    `json:"agent_version"`
-	PublicIP       string    `json:"public_ip,omitempty"`
-	NetworkName    string    `json:"network_name,omitempty"`
-	UptimeSeconds  uint64    `json:"uptime_seconds,omitempty"`
-	ControlMode    string    `json:"control_mode,omitempty"` // "consent" (default), "auto"
-	UpdatedAt      time.Time `json:"updated_at"`
+	DeviceID       string `json:"device_id"`
+	CPUModel       string `json:"cpu_model"`
+	CPUCores       int    `json:"cpu_cores"`
+	RAMTotalBytes  uint64 `json:"ram_total_bytes"`
+	DiskTotalBytes uint64 `json:"disk_total_bytes"`
+	OSVersion      string `json:"os_version"`
+	KernelVersion  string `json:"kernel_version"`
+	Arch           string `json:"arch"`
+	IPAddress      string `json:"ip_address"`
+	MACAddress     string `json:"mac_address"`
+	Timezone       string `json:"timezone"`
+	AgentVersion   string `json:"agent_version"`
+	PublicIP       string `json:"public_ip,omitempty"`
+	NetworkName    string `json:"network_name,omitempty"`
+	UptimeSeconds  uint64 `json:"uptime_seconds,omitempty"`
+	ControlMode    string `json:"control_mode,omitempty"` // "consent" (default), "auto"
+	// What the agent can actually do on this machine (declared by the agent):
+	// "shell", "gui_programmatic", "gui_visual", "browser".
+	Capabilities []string  `json:"capabilities,omitempty"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 type WindowInfo struct {

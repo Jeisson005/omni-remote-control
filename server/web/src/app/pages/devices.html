@@ -26,6 +26,14 @@
           </div>
         </div>
 
+        <div class="caps">
+          @for (c of capabilities(d); track c.key) {
+            <span class="cap" [class.on]="c.on" [tuiHint]="c.tip" [attr.aria-label]="c.tip">
+              <tui-icon [icon]="c.icon" />
+            </span>
+          }
+        </div>
+
         <div class="metrics">
           @if (d.telemetry?.cpu_usage_pct != null) {
           <button type="button" class="metric" (click)="openChart(d, 'cpu_usage_pct')" [tuiHint]="'Historial de CPU (8 a 72 h)'">
@@ -203,6 +211,13 @@
         </dl>
       </section>
     </div>
+    <h4 class="dlg-h">Control disponible</h4>
+    <div class="caps-labels">
+      @for (c of capabilities(d); track c.key) {
+        <span class="cap-label" [class.off]="!c.on"><tui-icon [icon]="c.icon" /> {{ c.label }}: <strong>{{ c.on ? 'Sí' : 'No' }}</strong></span>
+      }
+    </div>
+
     @if ((d.telemetry?.open_windows || []).length || (d.telemetry?.top_processes || []).length) {
       @if ((d.telemetry?.open_windows || []).length) {
         <h4 class="dlg-h">Ventanas abiertas</h4>

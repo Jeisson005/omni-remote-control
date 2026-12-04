@@ -36,6 +36,8 @@ data class TelemetryMetric(
 
 data class DeviceSystemInfo(
     @SerializedName("device_id") val deviceId: String,
+    // Lo que el cliente puede hacer; el panel lo muestra como íconos
+    @SerializedName("capabilities") val capabilities: List<String> = listOf("gui_programmatic", "gui_visual"),
     @SerializedName("cpu_model") val cpuModel: String,
     @SerializedName("cpu_cores") val cpuCores: Int,
     @SerializedName("ram_total_bytes") val ramTotalBytes: Long,

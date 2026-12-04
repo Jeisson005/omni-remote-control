@@ -66,6 +66,29 @@ export class DevicesPage implements OnDestroy {
 
   dt(t: number): string { return dateTime(new Date(t).toISOString()); }
 
+  private readonly CAPS = [
+    { key: 'shell', icon: '@tui.terminal', label: 'Terminal', hint: 'Comandos por terminal' },
+    { key: 'gui_programmatic', icon: '@tui.mouse-pointer', label: 'GUI programática', hint: 'Clic, teclado y ventanas por comandos' },
+    { key: 'gui_visual', icon: '@tui.eye', label: 'GUI visual', hint: 'Capturas de pantalla' },
+    { key: 'browser', icon: '@tui.globe', label: 'Navegador de la máquina', hint: 'Control del navegador propio del equipo' },
+  ];
+
+  /** What this client declares it can do; falls back to a per-OS default for
+   *  agents that do not declare capabilities (old builds, Android before its
+   *  first control session). */
+  capabilities(d: Device): { key: string; icon: string; label: string; hint: string; on: boolean; tip: string }[] {
+    const declared = d.system_info?.capabilities;
+    const list = declared && declared.length
+      ? declared
+      : d.os === 'android' ? ['gui_programmatic', 'gui_visual']
+        : d.os === 'linux' || d.os === 'windows' ? ['shell', 'gui_programmatic', 'gui_visual']
+          : [];
+    return this.CAPS.map((c) => {
+      const on = list.includes(c.key);
+      return { ...c, on, tip: `${c.hint}: ${on ? 'disponible' : 'no disponible'}` };
+    });
+  }
+
   /** Maps link built from the numbers the phone sent (no free text). */
   mapsUrl(d: Device): string {
     return `https://www.google.com/maps?q=${d.telemetry!.latitude},${d.telemetry!.longitude}`;
