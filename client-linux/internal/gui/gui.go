@@ -2,19 +2,41 @@ package gui
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
+	"github.com/Jeisson005/omni-remote-control/client-linux/internal/a11y"
 	"github.com/Jeisson005/omni-remote-control/client-linux/internal/executor"
 )
 
 type GUIController struct {
 	hasXdotool bool
 	hasWmctrl  bool
+	a11yMu     sync.Mutex
+	a11y       *a11y.Client
+}
+
+// a11yClient returns the (cached) AT-SPI client, connecting on first use.
+func (g *GUIController) a11yClient() (*a11y.Client, error) {
+	g.a11yMu.Lock()
+	defer g.a11yMu.Unlock()
+	if g.a11y != nil {
+		return g.a11y, nil
+	}
+	c, err := a11y.Connect(2 * time.Second)
+	if err != nil {
+		return nil, err
+	}
+	g.a11y = c
+	return c, nil
 }
 
 func NewGUIController() *GUIController {
@@ -51,6 +73,14 @@ func (g *GUIController) ExecuteGUIAction(action string, payload map[string]inter
 		return g.handleCloseWindow(payload)
 	case "screenshot", "gui_screenshot":
 		return g.handleScreenshot(payload)
+	case "tree", "gui_tree":
+		return g.handleTree(payload)
+	case "click_element":
+		return g.handleClickElement(payload)
+	case "type_element":
+		return g.handleTypeElement(payload)
+	case "focus_element":
+		return g.handleFocusElement(payload)
 	case "double_click":
 		return g.handleDoubleClick(payload)
 	case "scroll":
@@ -231,6 +261,108 @@ func (g *GUIController) handleCloseWindow(payload map[string]interface{}) *execu
 		return runCmd("xdotool", "windowclose", target)
 	}
 	return &executor.ExecutionResult{ExitCode: 1, Error: "neither wmctrl nor xdotool is installed"}
+}
+
+// handleTree returns the AT-SPI tree (roles, names, bounds, actions, text) so
+// agents can act on elements instead of guessing coordinates.
+func (g *GUIController) handleTree(payload map[string]interface{}) *executor.ExecutionResult {
+	cl, err := g.a11yClient()
+	if err != nil {
+		return &executor.ExecutionResult{ExitCode: 1, Error: "AT-SPI not available on this desktop: " + err.Error()}
+	}
+	app, _ := payload["app"].(string)
+	maxDepth, _ := getInt(payload, "max_depth")
+	maxNodes, _ := getInt(payload, "max_nodes")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	nodes, apps := cl.Tree(ctx, app, maxDepth, maxNodes)
+	out, err := json.Marshal(map[string]interface{}{"apps": apps, "nodes": nodes})
+	if err != nil {
+		return &executor.ExecutionResult{ExitCode: 1, Error: err.Error()}
+	}
+	return &executor.ExecutionResult{ExitCode: 0, Output: string(out)}
+}
+
+func (g *GUIController) findElement(cl *a11y.Client, payload map[string]interface{}) (*a11y.Node, error) {
+	element, _ := payload["element"].(string)
+	app, _ := payload["app"].(string)
+	name, _ := payload["name"].(string)
+	role, _ := payload["role"].(string)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return cl.Find(ctx, element, app, name, role, 8, 800)
+}
+
+// handleClickElement clicks a node: through its accessibility action when it
+// has one, otherwise at the centre of the bounds the tree reports.
+func (g *GUIController) handleClickElement(payload map[string]interface{}) *executor.ExecutionResult {
+	cl, err := g.a11yClient()
+	if err != nil {
+		return &executor.ExecutionResult{ExitCode: 1, Error: "AT-SPI not available on this desktop: " + err.Error()}
+	}
+	node, err := g.findElement(cl, payload)
+	if err != nil {
+		return &executor.ExecutionResult{ExitCode: 1, Error: err.Error()}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	action, _ := payload["action"].(string)
+	var actionErr error
+	if len(node.Actions) > 0 {
+		if actionErr = cl.DoAction(ctx, node.ID, action); actionErr == nil {
+			return &executor.ExecutionResult{ExitCode: 0, Output: fmt.Sprintf(`{"element":%q,"via":"action"}`, node.ID)}
+		}
+	}
+	b, berr := cl.BoundsOf(ctx, node.ID)
+	if berr != nil {
+		if actionErr != nil {
+			return &executor.ExecutionResult{ExitCode: 1, Error: actionErr.Error()}
+		}
+		return &executor.ExecutionResult{ExitCode: 1, Error: berr.Error()}
+	}
+	x := int(b[0] + b[2]/2)
+	y := int(b[1] + b[3]/2)
+	if res := runCmd("xdotool", "mousemove", strconv.Itoa(x), strconv.Itoa(y), "click", "1"); res.ExitCode != 0 {
+		return res
+	}
+	return &executor.ExecutionResult{ExitCode: 0, Output: fmt.Sprintf(`{"element":%q,"via":"coordinates","x":%d,"y":%d}`, node.ID, x, y)}
+}
+
+// handleTypeElement writes text into an editable node (EditableText).
+func (g *GUIController) handleTypeElement(payload map[string]interface{}) *executor.ExecutionResult {
+	cl, err := g.a11yClient()
+	if err != nil {
+		return &executor.ExecutionResult{ExitCode: 1, Error: "AT-SPI not available on this desktop: " + err.Error()}
+	}
+	node, err := g.findElement(cl, payload)
+	if err != nil {
+		return &executor.ExecutionResult{ExitCode: 1, Error: err.Error()}
+	}
+	text, _ := payload["text"].(string)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := cl.SetText(ctx, node.ID, text); err != nil {
+		return &executor.ExecutionResult{ExitCode: 1, Error: err.Error()}
+	}
+	return &executor.ExecutionResult{ExitCode: 0, Output: fmt.Sprintf(`{"element":%q,"via":"editable-text"}`, node.ID)}
+}
+
+// handleFocusElement gives keyboard focus to a node.
+func (g *GUIController) handleFocusElement(payload map[string]interface{}) *executor.ExecutionResult {
+	cl, err := g.a11yClient()
+	if err != nil {
+		return &executor.ExecutionResult{ExitCode: 1, Error: "AT-SPI not available on this desktop: " + err.Error()}
+	}
+	node, err := g.findElement(cl, payload)
+	if err != nil {
+		return &executor.ExecutionResult{ExitCode: 1, Error: err.Error()}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := cl.Focus(ctx, node.ID); err != nil {
+		return &executor.ExecutionResult{ExitCode: 1, Error: err.Error()}
+	}
+	return &executor.ExecutionResult{ExitCode: 0, Output: fmt.Sprintf(`{"element":%q,"via":"grab-focus"}`, node.ID)}
 }
 
 func runCmd(name string, args ...string) *executor.ExecutionResult {

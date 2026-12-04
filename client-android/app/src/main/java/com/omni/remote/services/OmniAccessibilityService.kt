@@ -72,7 +72,7 @@ class OmniAccessibilityService : AccessibilityService() {
                 performKeyAction(key, callback)
             }
 
-            "get_tree", "gui_window" -> {
+            "get_tree", "gui_window", "gui_tree" -> {
                 performGetTree(callback)
             }
 

@@ -2,6 +2,7 @@ package sysinfo
 
 import (
 	"bufio"
+	"github.com/Jeisson005/omni-remote-control/client-linux/internal/a11y"
 	"net"
 	"os"
 	"runtime"
@@ -12,34 +13,43 @@ import (
 )
 
 type SystemInfo struct {
-	DeviceID       string    `json:"device_id"`
-	CPUModel       string    `json:"cpu_model"`
-	CPUCores       int       `json:"cpu_cores"`
-	RAMTotalBytes  uint64    `json:"ram_total_bytes"`
-	DiskTotalBytes uint64    `json:"disk_total_bytes"`
-	OSVersion      string    `json:"os_version"`
-	KernelVersion  string    `json:"kernel_version"`
-	Arch           string    `json:"arch"`
-	IPAddress      string    `json:"ip_address"`
-	MACAddress     string    `json:"mac_address"`
-	Timezone       string    `json:"timezone"`
-	AgentVersion   string    `json:"agent_version"`
-	PublicIP       string    `json:"public_ip,omitempty"`
-	NetworkName    string    `json:"network_name,omitempty"`
-	UptimeSeconds  uint64    `json:"uptime_seconds,omitempty"`
+	DeviceID       string            `json:"device_id"`
+	CPUModel       string            `json:"cpu_model"`
+	CPUCores       int               `json:"cpu_cores"`
+	RAMTotalBytes  uint64            `json:"ram_total_bytes"`
+	DiskTotalBytes uint64            `json:"disk_total_bytes"`
+	OSVersion      string            `json:"os_version"`
+	KernelVersion  string            `json:"kernel_version"`
+	Arch           string            `json:"arch"`
+	IPAddress      string            `json:"ip_address"`
+	MACAddress     string            `json:"mac_address"`
+	Timezone       string            `json:"timezone"`
+	AgentVersion   string            `json:"agent_version"`
+	PublicIP       string            `json:"public_ip,omitempty"`
+	NetworkName    string            `json:"network_name,omitempty"`
+	UptimeSeconds  uint64            `json:"uptime_seconds,omitempty"`
 	Capabilities   map[string]string `json:"capabilities,omitempty"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	UpdatedAt      time.Time         `json:"updated_at"`
+}
+
+// structuredGUI is "yes" when AT-SPI is reachable (elements can be read and
+// acted on by role/name), "partial" when only window-level control is possible.
+func structuredGUI() string {
+	if a11y.Available() {
+		return "yes"
+	}
+	return "partial"
 }
 
 func Collect(deviceID, agentVersion string) *SystemInfo {
 	info := &SystemInfo{
-		DeviceID:      deviceID,
-		Arch:          runtime.GOARCH,
-		AgentVersion:  agentVersion,
-		// Declared to the panel: window ids + keyboard without screenshots (no
-		// widget tree), coordinates from screenshots, no structured browser control.
+		DeviceID:     deviceID,
+		Arch:         runtime.GOARCH,
+		AgentVersion: agentVersion,
+		// Declared to the panel. gui_structured is full when the desktop exposes
+		// its accessibility tree (AT-SPI): elements by role/name, no screenshots.
 		Capabilities: map[string]string{
-			"shell": "yes", "gui_structured": "partial", "gui_visual": "yes", "browser": "no",
+			"shell": "yes", "gui_structured": structuredGUI(), "gui_visual": "yes", "browser": "no",
 		},
 		UpdatedAt:     time.Now().UTC(),
 		Timezone:      time.Now().Location().String(),

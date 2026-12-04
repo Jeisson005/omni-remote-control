@@ -73,18 +73,24 @@ var toolDefs = []toolDef{
 	},
 	{
 		Name: "control_gui",
-		Description: "Controla la interfaz gráfica del dispositivo. Acciones: click (x, y, button 1=izq 2=medio 3=der), double_click (x, y), move (x, y), scroll (x, y opcionales, direction up/down, amount), " +
-			"type (text), key (key: tecla o atajo xdotool, ej. Return, ctrl+l, alt+Tab, super), list_windows, focus_window (window_id o parte del título), close_window (window_id o título), mouse_location. " +
-			"Las coordenadas son de la pantalla REAL: si la captura se redujo, multiplícalas por el factor que indica get_device_screenshot. Toma una captura antes de hacer clic.",
+		Description: "Controla la interfaz gráfica del dispositivo. PREFERIDO, sin capturas: action=tree lee el árbol de accesibilidad (roles, nombres, límites, acciones y texto); después click_element / type_element / focus_element por element (id del árbol) o por name/role (+ app opcional). " +
+			"Solo si el árbol no está disponible o la app no lo expone, usa capturas: get_device_screenshot y luego click/move/type/key con coordenadas reales. " +
+			"Otras acciones: click (x, y, button), double_click (x, y), move (x, y), scroll (direction up/down, amount), type (text), key (xdotool: Return, ctrl+l, alt+Tab), list_windows, focus_window (window_id/título), close_window, mouse_location.",
 		Properties: map[string]any{
 			"device_id": deviceIDProp,
-			"action":    prop("string", "click, double_click, move, scroll, type, key, list_windows, focus_window, close_window, mouse_location"),
-			"x":         prop("integer", "Coordenada X en la pantalla real"),
-			"y":         prop("integer", "Coordenada Y en la pantalla real"),
+			"action":    prop("string", "tree, click_element, type_element, focus_element, click, double_click, move, scroll, type, key, list_windows, focus_window, close_window, mouse_location"),
+			"element":   prop("string", "ID del elemento devuelto por tree para actuar sobre él"),
+			"name":      prop("string", "Nombre o texto del elemento a buscar (click_element/type_element/focus_element)"),
+			"role":      prop("string", "Rol del elemento a buscar (button, entry, menu item, check box…)"),
+			"app":       prop("string", "Nombre de la aplicación (filtra tree y las búsquedas; p. ej. 'Chrome', 'xed')"),
+			"text":      prop("string", "Texto a escribir (type o type_element)"),
+			"max_depth": prop("integer", "tree: profundidad máxima (default 6)"),
+			"max_nodes": prop("integer", "tree: máximo de nodos (default 400)"),
+			"x":         prop("integer", "Coordenada X en la pantalla real (solo acciones por captura)"),
+			"y":         prop("integer", "Coordenada Y en la pantalla real (solo acciones por captura)"),
 			"button":    prop("integer", "Botón del ratón para click (1 izquierdo, 2 medio, 3 derecho)"),
 			"direction": prop("string", "up o down (scroll)"),
 			"amount":    prop("integer", "Pasos de scroll (default 3)"),
-			"text":      prop("string", "Texto a escribir (type)"),
 			"key":       prop("string", "Tecla o atajo (key)"),
 			"window_id": prop("string", "ID (de list_windows) o parte del título de la ventana"),
 		},
