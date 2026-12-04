@@ -73,10 +73,15 @@ type DeviceSystemInfo struct {
 	NetworkName    string `json:"network_name,omitempty"`
 	UptimeSeconds  uint64 `json:"uptime_seconds,omitempty"`
 	ControlMode    string `json:"control_mode,omitempty"` // "consent" (default), "auto"
-	// What the agent can actually do on this machine (declared by the agent):
-	// "shell", "gui_programmatic", "gui_visual", "browser".
-	Capabilities []string  `json:"capabilities,omitempty"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	// What the agent can do on this machine, and how well, declared by the agent:
+	//   shell           terminal commands
+	//   gui_structured  GUI control by reading structure (window ids, accessibility
+	//                   trees), without screenshots
+	//   gui_visual      GUI control from screenshots (coordinates)
+	//   browser         structured control of the machine's own browser
+	// Values: "yes", "partial", "no".
+	Capabilities map[string]string `json:"capabilities,omitempty"`
+	UpdatedAt    time.Time         `json:"updated_at"`
 }
 
 type WindowInfo struct {
