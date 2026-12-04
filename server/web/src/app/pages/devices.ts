@@ -66,6 +66,11 @@ export class DevicesPage implements OnDestroy {
 
   dt(t: number): string { return dateTime(new Date(t).toISOString()); }
 
+  /** Maps link built from the numbers the phone sent (no free text). */
+  mapsUrl(d: Device): string {
+    return `https://www.google.com/maps?q=${d.telemetry!.latitude},${d.telemetry!.longitude}`;
+  }
+
   // ---------- metric history ----------
   async openChart(d: Device, key: MetricKey): Promise<void> {
     const meta = this.metrics[key];

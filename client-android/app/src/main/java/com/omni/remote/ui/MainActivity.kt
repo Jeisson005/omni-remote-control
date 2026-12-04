@@ -96,6 +96,7 @@ class MainActivity : AppCompatActivity() {
         etServerUrl.setText(prefs.serverUrl)
 
         requestPostNotificationsIfNeeded()
+        requestLocationIfNeeded()
 
         val etDeviceToken = findViewById<android.widget.EditText>(R.id.etDeviceToken)
         if (prefs.deviceToken.isNotBlank()) etDeviceToken.hint = "Token guardado (escribe otro para cambiarlo)"
@@ -375,6 +376,19 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Ubicación opcional: la telemetría incluye la última posición si se concede. */
+    private fun requestLocationIfNeeded() {
+        if (!hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION) &&
+            !hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+        ) {
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION),
+                LOCATION_REQUEST_CODE
+            )
+        }
+    }
+
     private fun hasPermission(permission: String): Boolean {
         return ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
     }
@@ -410,5 +424,6 @@ class MainActivity : AppCompatActivity() {
         private const val SHIZUKU_PERMISSION_REQUEST_CODE = 7043
         private const val DEVICE_ADMIN_REQUEST_CODE = 7044
         private const val NOTIFICATIONS_REQUEST_CODE = 7045
+    private const val LOCATION_REQUEST_CODE = 1002
     }
 }

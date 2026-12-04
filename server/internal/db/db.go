@@ -151,6 +151,9 @@ func (d *DB) migrate() error {
 		`ALTER TABLE device_system_info ADD COLUMN IF NOT EXISTS public_ip VARCHAR(64);`,
 		`ALTER TABLE device_system_info ADD COLUMN IF NOT EXISTS uptime_seconds BIGINT;`,
 		`ALTER TABLE device_system_info ADD COLUMN IF NOT EXISTS control_mode VARCHAR(16);`,
+		`ALTER TABLE telemetry_metrics ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;`,
+		`ALTER TABLE telemetry_metrics ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;`,
+		`ALTER TABLE telemetry_metrics ADD COLUMN IF NOT EXISTS accuracy_m DOUBLE PRECISION;`,
 		`ALTER TABLE commands ADD COLUMN IF NOT EXISTS actor VARCHAR(32) NOT NULL DEFAULT '';`,
 		`CREATE INDEX IF NOT EXISTS idx_commands_created ON commands(created_at DESC);`,
 		// Remote-control pause: scope 'all' or 'device:<id>'.
@@ -303,12 +306,14 @@ func (d *DB) InsertTelemetry(m *models.TelemetryMetric) error {
 		INSERT INTO telemetry_metrics (
 			device_id, cpu_usage_pct, ram_usage_pct, ram_used_bytes, disk_usage_pct,
 			battery_pct, is_charging, network_name, public_ip, uptime_seconds,
+			latitude, longitude, accuracy_m,
 			open_windows, top_processes, recorded_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 	`
 	_, err = d.conn.Exec(query,
 		m.DeviceID, m.CPUUsagePct, m.RAMUsagePct, m.RAMUsedBytes, m.DiskUsagePct,
 		m.BatteryPct, m.IsCharging, m.NetworkName, m.PublicIP, m.UptimeSeconds,
+		m.Latitude, m.Longitude, m.AccuracyM,
 		windowsJSON, procJSON, recordedAt,
 	)
 	return err
@@ -513,6 +518,7 @@ func (d *DB) GetTelemetrySince(deviceID string, since time.Time, limit int) ([]m
 	query := `
 		SELECT id, device_id, cpu_usage_pct, ram_usage_pct, ram_used_bytes, disk_usage_pct,
 		       battery_pct, is_charging, network_name, public_ip, uptime_seconds,
+		       latitude, longitude, accuracy_m,
 		       open_windows, top_processes, recorded_at
 		FROM telemetry_metrics
 		WHERE device_id = $1`
@@ -534,22 +540,36 @@ func (d *DB) GetTelemetrySince(deviceID string, since time.Time, limit int) ([]m
 	for rows.Next() {
 		var m models.TelemetryMetric
 		var (
-			batteryPct            sql.NullFloat64
-			isCharging            sql.NullBool
-			networkName, publicIP sql.NullString
-			uptimeSec             sql.NullInt64
-			windowsJSON, procJSON []byte
+			cpuPct                        sql.NullFloat64
+			batteryPct                    sql.NullFloat64
+			isCharging                    sql.NullBool
+			networkName, publicIP         sql.NullString
+			uptimeSec                     sql.NullInt64
+			latitude, longitude, accuracy sql.NullFloat64
+			windowsJSON, procJSON         []byte
 		)
 
 		err := rows.Scan(
-			&m.ID, &m.DeviceID, &m.CPUUsagePct, &m.RAMUsagePct, &m.RAMUsedBytes, &m.DiskUsagePct,
+			&m.ID, &m.DeviceID, &cpuPct, &m.RAMUsagePct, &m.RAMUsedBytes, &m.DiskUsagePct,
 			&batteryPct, &isCharging, &networkName, &publicIP, &uptimeSec,
+			&latitude, &longitude, &accuracy,
 			&windowsJSON, &procJSON, &m.RecordedAt,
 		)
 		if err != nil {
 			return nil, err
 		}
 
+		if cpuPct.Valid {
+			val := cpuPct.Float64
+			m.CPUUsagePct = &val
+		}
+		if latitude.Valid && longitude.Valid {
+			lat, lng := latitude.Float64, longitude.Float64
+			m.Latitude, m.Longitude = &lat, &lng
+			if accuracy.Valid {
+				m.AccuracyM = &accuracy.Float64
+			}
+		}
 		if batteryPct.Valid {
 			val := batteryPct.Float64
 			m.BatteryPct = &val

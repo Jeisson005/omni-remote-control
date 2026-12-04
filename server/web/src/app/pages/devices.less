@@ -34,6 +34,10 @@
 .kit-facts dd.click:active { background: var(--tui-background-neutral-2); }
 .kit-facts dd.click tui-icon { flex: none; font-size: 0.875rem; color: var(--tui-text-secondary); }
 .kit-facts dd.click:hover tui-icon { color: var(--tui-text-action); }
+.kit-facts dd.loc a { display: inline-flex; align-items: center; gap: 0.375rem; color: var(--tui-text-action); text-decoration: none; }
+.kit-facts dd.loc a:hover { text-decoration: underline; }
+.kit-facts dd.loc tui-icon { flex: none; font-size: 0.875rem; color: var(--tui-text-secondary); }
+.kit-facts dd.loc .off { display: inline-flex; align-items: center; gap: 0.375rem; color: var(--tui-text-secondary); }
 
 .actions { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; margin-top: auto; }
 .screenshot { max-width: min(1400px, 88vw); width: 100%; height: auto; display: block; border-radius: 0.5rem; border: 1px solid var(--tui-border-normal); transition: opacity 0.2s; }

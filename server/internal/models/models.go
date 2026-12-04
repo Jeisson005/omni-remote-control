@@ -90,20 +90,24 @@ type ProcessInfo struct {
 }
 
 type TelemetryMetric struct {
-	ID            int64         `json:"id,omitempty"`
-	DeviceID      string        `json:"device_id"`
-	CPUUsagePct   float64       `json:"cpu_usage_pct"`
-	RAMUsagePct   float64       `json:"ram_usage_pct"`
-	RAMUsedBytes  uint64        `json:"ram_used_bytes"`
-	DiskUsagePct  float64       `json:"disk_usage_pct"`
-	BatteryPct    *float64      `json:"battery_pct,omitempty"`
-	IsCharging    *bool         `json:"is_charging,omitempty"`
-	NetworkName   string        `json:"network_name,omitempty"`
-	PublicIP      string        `json:"public_ip,omitempty"`
-	UptimeSeconds uint64        `json:"uptime_seconds,omitempty"`
-	OpenWindows   []WindowInfo  `json:"open_windows"`
-	TopProcesses  []ProcessInfo `json:"top_processes"`
-	RecordedAt    time.Time     `json:"recorded_at"`
+	ID            int64    `json:"id,omitempty"`
+	DeviceID      string   `json:"device_id"`
+	CPUUsagePct   *float64 `json:"cpu_usage_pct"` // nil = the client cannot report it (e.g. Android)
+	RAMUsagePct   float64  `json:"ram_usage_pct"`
+	RAMUsedBytes  uint64   `json:"ram_used_bytes"`
+	DiskUsagePct  float64  `json:"disk_usage_pct"`
+	BatteryPct    *float64 `json:"battery_pct,omitempty"`
+	IsCharging    *bool    `json:"is_charging,omitempty"`
+	NetworkName   string   `json:"network_name,omitempty"`
+	PublicIP      string   `json:"public_ip,omitempty"`
+	UptimeSeconds uint64   `json:"uptime_seconds,omitempty"`
+	// Location, only while the client has permission and a fix (phones).
+	Latitude     *float64      `json:"latitude,omitempty"`
+	Longitude    *float64      `json:"longitude,omitempty"`
+	AccuracyM    *float64      `json:"accuracy_m,omitempty"`
+	OpenWindows  []WindowInfo  `json:"open_windows"`
+	TopProcesses []ProcessInfo `json:"top_processes"`
+	RecordedAt   time.Time     `json:"recorded_at"`
 }
 
 type DeviceEvent struct {

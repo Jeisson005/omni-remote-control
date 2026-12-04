@@ -11,9 +11,11 @@ export interface SystemInfo {
 export interface WindowInfo { id: string; title: string; class?: string; }
 export interface ProcessInfo { pid: number; name: string; cpu: number; memory: number; }
 export interface Telemetry {
-  cpu_usage_pct?: number; ram_usage_pct?: number; ram_used_bytes?: number; disk_usage_pct?: number;
+  // nil = the client cannot report it (e.g. CPU on Android): the panel hides it
+  cpu_usage_pct?: number | null; ram_usage_pct?: number; ram_used_bytes?: number; disk_usage_pct?: number;
   battery_pct?: number | null; is_charging?: boolean | null; network_name?: string; public_ip?: string;
-  uptime_seconds?: number; open_windows?: WindowInfo[]; top_processes?: ProcessInfo[]; recorded_at?: string;
+  uptime_seconds?: number; latitude?: number | null; longitude?: number | null; accuracy_m?: number | null;
+  open_windows?: WindowInfo[]; top_processes?: ProcessInfo[]; recorded_at?: string;
 }
 export interface Device {
   id: string; name: string; os: string; platform: string; status: 'online' | 'offline'; paused: boolean;

@@ -27,16 +27,21 @@
         </div>
 
         <div class="metrics">
+          @if (d.telemetry?.cpu_usage_pct != null) {
           <button type="button" class="metric" (click)="openChart(d, 'cpu_usage_pct')" [tuiHint]="'Historial de CPU (8 a 72 h)'">
             <span class="label"><tui-icon icon="@tui.cpu" /> CPU</span>
             <span class="value">{{ d.telemetry?.cpu_usage_pct != null ? (d.telemetry!.cpu_usage_pct! | number: '1.0-0') + '%' : '—' }}</span>
             <progress tuiProgressBar size="xs" max="100" [value]="d.telemetry?.cpu_usage_pct ?? 0" [class.hot]="(d.telemetry?.cpu_usage_pct ?? 0) > 85"></progress>
           </button>
+          }
+          @if (d.telemetry?.ram_usage_pct != null) {
           <button type="button" class="metric" (click)="openChart(d, 'ram_usage_pct')" [tuiHint]="'Historial de RAM (8 a 72 h)'">
             <span class="label"><tui-icon icon="@tui.memory-stick" /> RAM</span>
             <span class="value">{{ d.telemetry?.ram_usage_pct != null ? (d.telemetry!.ram_usage_pct! | number: '1.0-0') + '%' : '—' }}</span>
             <progress tuiProgressBar size="xs" max="100" [value]="d.telemetry?.ram_usage_pct ?? 0" [class.hot]="(d.telemetry?.ram_usage_pct ?? 0) > 85"></progress>
           </button>
+          }
+          @if (d.telemetry?.battery_pct != null) {
           <button type="button" class="metric" (click)="openChart(d, 'battery_pct')" [tuiHint]="'Historial de batería (8 a 72 h)'">
             <span class="label"><tui-icon icon="@tui.battery-full" /> Batería</span>
             <span class="value">
@@ -47,11 +52,14 @@
             </span>
             <progress tuiProgressBar size="xs" max="100" [value]="d.telemetry?.battery_pct ?? 0"></progress>
           </button>
+          }
+          @if (d.telemetry?.disk_usage_pct != null) {
           <button type="button" class="metric" (click)="openChart(d, 'disk_usage_pct')" [tuiHint]="'Historial de disco (8 a 72 h)'">
             <span class="label"><tui-icon icon="@tui.hard-drive" /> Disco</span>
             <span class="value">{{ d.telemetry?.disk_usage_pct != null ? (d.telemetry!.disk_usage_pct! | number: '1.0-0') + '%' : '—' }}</span>
             <progress tuiProgressBar size="xs" max="100" [value]="d.telemetry?.disk_usage_pct ?? 0" [class.hot]="(d.telemetry?.disk_usage_pct ?? 0) > 90"></progress>
           </button>
+          }
         </div>
 
         <dl class="kit-facts">
@@ -63,6 +71,18 @@
           <dt>IP pública</dt>
           <dd class="click kit-mono" (click)="openSeries(d, 'public_ip')" [tuiHint]="'Historial de IPs públicas'" role="button" tabindex="0">
             <tui-icon icon="@tui.globe" /> <span class="kit-ellipsis">{{ d.telemetry?.public_ip || d.system_info?.public_ip || '—' }}</span>
+          </dd>
+          <dt>Ubicación</dt>
+          <dd class="loc">
+            @if (d.telemetry?.latitude != null && d.telemetry?.longitude != null) {
+              <a [href]="mapsUrl(d)" target="_blank" rel="noopener noreferrer">
+                <tui-icon icon="@tui.map-pin" />
+                {{ d.telemetry!.latitude | number: '1.4-4' }}, {{ d.telemetry!.longitude | number: '1.4-4' }}
+                @if (d.telemetry?.accuracy_m != null) { <span class="kit-small kit-muted">±{{ d.telemetry!.accuracy_m | number: '1.0-0' }} m</span> }
+              </a>
+            } @else {
+              <span class="off"><tui-icon icon="@tui.map-pin" /> No disponible</span>
+            }
           </dd>
           <dt>Encendido</dt><dd>{{ uptime(d.telemetry?.uptime_seconds) }}</dd>
           <dt>Hardware</dt><dd>{{ d.system_info?.cpu_cores || '?' }} núcleos · {{ bytes(d.system_info?.ram_total_bytes) }} RAM</dd>
@@ -169,6 +189,14 @@
             @if (d.telemetry?.battery_pct != null) {
               {{ d.telemetry!.battery_pct! | number: '1.0-0' }}%{{ d.telemetry?.is_charging ? ' · cargando' : '' }}
             } @else { — }
+          </dd>
+          <dt>Ubicación</dt>
+          <dd>
+            @if (d.telemetry?.latitude != null && d.telemetry?.longitude != null) {
+              <a [href]="mapsUrl(d)" target="_blank" rel="noopener noreferrer">
+                {{ d.telemetry!.latitude | number: '1.4-4' }}, {{ d.telemetry!.longitude | number: '1.4-4' }} · ver en el mapa
+              </a>
+            } @else { No disponible }
           </dd>
           <dt>Ventanas</dt><dd>{{ (d.telemetry?.open_windows || []).length }}</dd>
           <dt>Procesos</dt><dd>{{ (d.telemetry?.top_processes || []).length }}</dd>

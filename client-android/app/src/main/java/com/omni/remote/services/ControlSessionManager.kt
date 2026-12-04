@@ -1,7 +1,10 @@
 package com.omni.remote.services
 
+import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
+import android.os.Environment
+import android.os.StatFs
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -21,7 +24,9 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import java.net.NetworkInterface
 import java.text.SimpleDateFormat
+import java.util.Collections
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
@@ -451,15 +456,15 @@ class ControlSessionManager private constructor(private val context: Context) {
             deviceId = prefs.deviceId,
             cpuModel = "${Build.HARDWARE} / ${Build.BOARD}",
             cpuCores = Runtime.getRuntime().availableProcessors(),
-            ramTotalBytes = 0L,
-            diskTotalBytes = 0L,
+            ramTotalBytes = totalRamBytes(),
+            diskTotalBytes = totalDiskBytes(),
             osVersion = "Android ${Build.VERSION.RELEASE}",
             kernelVersion = System.getProperty("os.version") ?: "unknown",
             arch = Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a",
-            ipAddress = "127.0.0.1",
-            macAddress = "02:00:00:00:00:00",
+            ipAddress = localIpv4(),
+            macAddress = "", // Android 6+ lo oculta a propósito: el panel muestra «—»
             timezone = TimeZone.getDefault().id,
-            agentVersion = "v0.1.0",
+            agentVersion = "v0.2.0",
             controlMode = prefs.controlMode,
             updatedAt = sdf.format(Date())
         )
@@ -475,6 +480,26 @@ class ControlSessionManager private constructor(private val context: Context) {
 
         webSocket?.send(gson.toJson(regMsg))
     }
+
+    private fun totalRamBytes(): Long = try {
+        val mi = ActivityManager.MemoryInfo()
+        (context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(mi)
+        mi.totalMem
+    } catch (e: Exception) { 0L }
+
+    private fun totalDiskBytes(): Long = try {
+        StatFs(Environment.getDataDirectory().path).totalBytes
+    } catch (e: Exception) { 0L }
+
+    /** IPv4 local (wifi/datos), sin loopback; vacío si no hay. */
+    private fun localIpv4(): String = try {
+        Collections.list(NetworkInterface.getNetworkInterfaces())
+            .filter { it.isUp && !it.isLoopback }
+            .flatMap { Collections.list(it.inetAddresses) }
+            .filterIsInstance<java.net.Inet4Address>()
+            .firstOrNull { !it.isLoopbackAddress && !it.isLinkLocalAddress }
+            ?.hostAddress ?: ""
+    } catch (e: Exception) { "" }
 
     private fun resetInactivityWatchdog() {
         handler.removeCallbacks(inactivityRunnable)

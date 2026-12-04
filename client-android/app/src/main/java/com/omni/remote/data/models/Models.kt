@@ -17,7 +17,7 @@ data class ProcessInfo(
 
 data class TelemetryMetric(
     @SerializedName("device_id") val deviceId: String,
-    @SerializedName("cpu_usage_pct") val cpuUsagePct: Double,
+    @SerializedName("cpu_usage_pct") val cpuUsagePct: Double?, // null: Android no lo expone sin root
     @SerializedName("ram_usage_pct") val ramUsagePct: Double,
     @SerializedName("ram_used_bytes") val ramUsedBytes: Long,
     @SerializedName("disk_usage_pct") val diskUsagePct: Double,
@@ -26,6 +26,9 @@ data class TelemetryMetric(
     @SerializedName("network_name") val networkName: String?,
     @SerializedName("public_ip") val publicIp: String?,
     @SerializedName("uptime_seconds") val uptimeSeconds: Long?,
+    @SerializedName("latitude") val latitude: Double? = null,
+    @SerializedName("longitude") val longitude: Double? = null,
+    @SerializedName("accuracy_m") val accuracyM: Double? = null,
     @SerializedName("open_windows") val openWindows: List<WindowInfo> = emptyList(),
     @SerializedName("top_processes") val topProcesses: List<ProcessInfo> = emptyList(),
     @SerializedName("recorded_at") val recordedAt: String

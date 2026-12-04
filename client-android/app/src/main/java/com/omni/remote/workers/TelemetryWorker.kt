@@ -1,17 +1,22 @@
 package com.omni.remote.workers
 
+import android.Manifest
 import android.app.ActivityManager
+import android.content.pm.PackageManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
+import android.location.Location
+import android.location.LocationManager
 import android.os.BatteryManager
 import android.os.Environment
 import android.os.StatFs
 import android.os.SystemClock
 import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.google.gson.Gson
@@ -104,6 +109,7 @@ class TelemetryWorker(
             val networkName = getNetworkName(context)
             val uptimeSeconds = SystemClock.elapsedRealtime() / 1000
             val publicIp = getPublicIp()
+            val (lat, lng, acc) = getLastLocation(context)
 
             val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
             sdf.timeZone = TimeZone.getTimeZone("UTC")
@@ -111,7 +117,7 @@ class TelemetryWorker(
 
             return TelemetryMetric(
                 deviceId = prefs.deviceId,
-                cpuUsagePct = 0.0, // Restringido en Android moderno sin root
+                cpuUsagePct = null, // Restringido en Android moderno sin root: el panel no muestra CPU
                 ramUsagePct = ramUsagePct,
                 ramUsedBytes = ramUsedBytes,
                 diskUsagePct = diskUsagePct,
@@ -120,13 +126,36 @@ class TelemetryWorker(
                 networkName = networkName,
                 publicIp = publicIp,
                 uptimeSeconds = uptimeSeconds,
+                latitude = lat,
+                longitude = lng,
+                accuracyM = acc,
                 openWindows = emptyList(),
                 topProcesses = emptyList(),
                 recordedAt = recordedAt
             )
         }
 
-        private fun getBatteryStatus(context: Context): Pair<Double?, Boolean?> {
+        /** Última posición conocida (GPS/red, de las últimas 24 h) si hay permiso. */
+    private fun getLastLocation(context: Context): Triple<Double?, Double?, Double?> {
+        val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!fine && !coarse) return Triple(null, null, null)
+        return try {
+            val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+                ?: return Triple(null, null, null)
+            var best: Location? = null
+            for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)) {
+                val loc = try { lm.getLastKnownLocation(p) } catch (e: SecurityException) { null } ?: continue
+                if (System.currentTimeMillis() - loc.time > 24 * 3600_000L) continue
+                if (best == null || loc.time > best.time) best = loc
+            }
+            if (best != null) Triple(best.latitude, best.longitude, best.accuracy.toDouble()) else Triple(null, null, null)
+        } catch (e: Exception) {
+            Triple(null, null, null)
+        }
+    }
+
+    private fun getBatteryStatus(context: Context): Pair<Double?, Boolean?> {
             return try {
                 val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
                 val intent = context.registerReceiver(null, filter) ?: return Pair(null, null)
