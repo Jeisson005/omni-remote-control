@@ -59,12 +59,10 @@
           <dt>Red</dt>
           <dd class="click" (click)="openSeries(d, 'network')" [tuiHint]="'Historial de redes'" role="button" tabindex="0">
             <tui-icon icon="@tui.wifi" /> <span class="kit-ellipsis">{{ d.telemetry?.network_name || d.system_info?.network_name || '—' }}</span>
-            <tui-icon class="go" icon="@tui.chart-area" />
           </dd>
           <dt>IP pública</dt>
           <dd class="click kit-mono" (click)="openSeries(d, 'public_ip')" [tuiHint]="'Historial de IPs públicas'" role="button" tabindex="0">
             <tui-icon icon="@tui.globe" /> <span class="kit-ellipsis">{{ d.telemetry?.public_ip || d.system_info?.public_ip || '—' }}</span>
-            <tui-icon class="go" icon="@tui.chart-area" />
           </dd>
           <dt>Encendido</dt><dd>{{ uptime(d.telemetry?.uptime_seconds) }}</dd>
           <dt>Hardware</dt><dd>{{ d.system_info?.cpu_cores || '?' }} núcleos · {{ bytes(d.system_info?.ram_total_bytes) }} RAM</dd>

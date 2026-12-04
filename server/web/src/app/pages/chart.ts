@@ -13,28 +13,35 @@ export interface ChartPoint { t: number; v: number; }
         <span>{{ yMax() | number: '1.0-0' }}%</span>
         <span>{{ yMin() | number: '1.0-0' }}%</span>
       </div>
-      <svg [attr.viewBox]="'0 0 ' + W + ' ' + H" preserveAspectRatio="none" role="img" aria-label="Serie en el tiempo">
-        @if (area()) { <path [attr.d]="area()" class="area" /> }
-        @if (line()) { <path [attr.d]="line()" class="line" /> }
-        @if (dots().length) {
-          @for (p of dots(); track p[0]) { <circle [attr.cx]="p[0]" [attr.cy]="p[1]" r="2.6" /> }
-        }
-      </svg>
-    </div>
-    <div class="x">
-      <span>{{ fmt(t0()) }}</span>
-      @if (t1() - t0() > 2 * 3600_000) { <span>{{ fmt((t0() + t1()) / 2) }}</span> }
-      <span>{{ fmt(t1()) }}</span>
+      <div class="plot">
+        <svg [attr.viewBox]="'0 0 ' + W + ' ' + H" preserveAspectRatio="none" role="img" aria-label="Serie en el tiempo">
+          @if (area()) { <path [attr.d]="area()" class="area" /> }
+          @if (line()) { <path [attr.d]="line()" class="line" /> }
+          @if (dots().length) {
+            @for (p of dots(); track p[0]) { <circle [attr.cx]="p[0]" [attr.cy]="p[1]" r="2.6" /> }
+          }
+        </svg>
+        <div class="x">
+          <span>{{ fmt(t0()) }}</span>
+          @if (t1() - t0() > 2 * 3600_000) { <span>{{ fmt((t0() + t1()) / 2) }}</span> }
+          <span>{{ fmt(t1()) }}</span>
+        </div>
+      </div>
     </div>
   `,
   styles: [`
-    .wrap { display: flex; gap: 0.5rem; }
-    .y { display: flex; flex-direction: column; justify-content: space-between; font: var(--tui-typography-body-xs); color: var(--tui-text-secondary); padding: 0.25rem 0; }
-    svg { flex: 1; width: 100%; height: 15rem; display: block; overflow: visible; }
+    .wrap { display: flex; gap: 0.5rem; align-items: flex-start; }
+    .y {
+      display: flex; flex-direction: column; justify-content: space-between; height: 15rem;
+      padding: 0.25rem 0; text-align: right; font: var(--tui-typography-body-xs);
+      color: var(--tui-text-secondary); min-width: 2.25rem;
+    }
+    .plot { flex: 1; min-width: 0; padding-right: 0.75rem; }
+    svg { width: 100%; height: 15rem; display: block; overflow: visible; }
     .line { fill: none; stroke: var(--tui-background-accent-1); stroke-width: 2.2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
     .area { fill: color-mix(in srgb, var(--tui-background-accent-1) 18%, transparent); stroke: none; }
     circle { fill: var(--tui-background-accent-1); }
-    .x { display: flex; justify-content: space-between; margin-left: 2.25rem; font: var(--tui-typography-body-xs); color: var(--tui-text-secondary); padding-top: 0.25rem; }
+    .x { display: flex; justify-content: space-between; font: var(--tui-typography-body-xs); color: var(--tui-text-secondary); padding-top: 0.25rem; }
   `],
   imports: [DecimalPipe],
 })
