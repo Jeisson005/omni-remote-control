@@ -306,7 +306,7 @@ func (g *GUIController) handleClickElement(payload map[string]interface{}) *exec
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	action, _ := payload["action"].(string)
+	action, _ := payload["element_action"].(string)
 	var actionErr error
 	if len(node.Actions) > 0 {
 		if actionErr = cl.DoAction(ctx, node.ID, action); actionErr == nil {

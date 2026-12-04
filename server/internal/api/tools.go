@@ -79,7 +79,8 @@ var toolDefs = []toolDef{
 		Properties: map[string]any{
 			"device_id": deviceIDProp,
 			"action":    prop("string", "tree, click_element, type_element, focus_element, click, double_click, move, scroll, type, key, list_windows, focus_window, close_window, mouse_location"),
-			"element":   prop("string", "ID del elemento devuelto por tree para actuar sobre él"),
+			"element":        prop("string", "ID del elemento devuelto por tree para actuar sobre él"),
+			"element_action": prop("string", "Acción del elemento para click_element (p. ej. Click, Activate, Press); por defecto la primera tipo click/press/activate/toggle"),
 			"name":      prop("string", "Nombre o texto del elemento a buscar (click_element/type_element/focus_element)"),
 			"role":      prop("string", "Rol del elemento a buscar (button, entry, menu item, check box…)"),
 			"app":       prop("string", "Nombre de la aplicación (filtra tree y las búsquedas; p. ej. 'Chrome', 'xed')"),
