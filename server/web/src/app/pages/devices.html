@@ -198,29 +198,34 @@
               </a>
             } @else { No disponible }
           </dd>
-          <dt>Ventanas</dt><dd>{{ (d.telemetry?.open_windows || []).length }}</dd>
-          <dt>Procesos</dt><dd>{{ (d.telemetry?.top_processes || []).length }}</dd>
+          @if ((d.telemetry?.open_windows || []).length) { <dt>Ventanas</dt><dd>{{ d.telemetry!.open_windows!.length }}</dd> }
+          @if ((d.telemetry?.top_processes || []).length) { <dt>Procesos</dt><dd>{{ d.telemetry!.top_processes!.length }}</dd> }
         </dl>
       </section>
     </div>
-    <h4 class="dlg-h">Ventanas abiertas</h4>
-    <ul class="wins">
-      @for (w of d.telemetry?.open_windows || []; track $index) { <li>{{ w.title || w.id }}</li> }
-      @empty { <li class="kit-muted">Sin datos (se actualizan con cada muestra).</li> }
-    </ul>
-    <h4 class="dlg-h">Procesos con más consumo</h4>
-    <div class="kit-table-wrap">
-      <table tuiTable size="s">
-        <thead><tr><th tuiTh>Proceso</th><th tuiTh>CPU %</th><th tuiTh>RAM %</th></tr></thead>
-        <tbody>
-          @for (p of d.telemetry?.top_processes || []; track $index) {
-            <tr><td tuiTd class="kit-mono">{{ p.name }}</td><td tuiTd>{{ p.cpu | number: '1.0-1' }}</td><td tuiTd>{{ p.memory | number: '1.0-1' }}</td></tr>
-          } @empty {
-            <tr><td tuiTd colspan="3" class="kit-empty">Sin datos.</td></tr>
-          }
-        </tbody>
-      </table>
-    </div>
+    @if ((d.telemetry?.open_windows || []).length || (d.telemetry?.top_processes || []).length) {
+      @if ((d.telemetry?.open_windows || []).length) {
+        <h4 class="dlg-h">Ventanas abiertas</h4>
+        <ul class="wins">
+          @for (w of d.telemetry!.open_windows!; track $index) { <li>{{ w.title || w.id }}</li> }
+        </ul>
+      }
+      @if ((d.telemetry?.top_processes || []).length) {
+        <h4 class="dlg-h">Procesos con más consumo</h4>
+        <div class="kit-table-wrap">
+          <table tuiTable size="s">
+            <thead><tr><th tuiTh>Proceso</th><th tuiTh>CPU %</th><th tuiTh>RAM %</th></tr></thead>
+            <tbody>
+              @for (p of d.telemetry!.top_processes!; track $index) {
+                <tr><td tuiTd class="kit-mono">{{ p.name }}</td><td tuiTd>{{ p.cpu | number: '1.0-1' }}</td><td tuiTd>{{ p.memory | number: '1.0-1' }}</td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+    } @else {
+      <p class="kit-small kit-muted">Este cliente no reporta ventanas ni procesos (p. ej. Android).</p>
+    }
   }
 </ng-template>
 
