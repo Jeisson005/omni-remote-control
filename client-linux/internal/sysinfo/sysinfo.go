@@ -3,6 +3,7 @@ package sysinfo
 import (
 	"bufio"
 	"github.com/Jeisson005/omni-remote-control/client-linux/internal/a11y"
+	"github.com/Jeisson005/omni-remote-control/client-linux/internal/browser"
 	"net"
 	"os"
 	"runtime"
@@ -34,6 +35,15 @@ type SystemInfo struct {
 
 // structuredGUI is "yes" when AT-SPI is reachable (elements can be read and
 // acted on by role/name), "partial" when only window-level control is possible.
+// browserGUI is "yes" when the local browse relay and the real browser are
+// connected (the agent drives the machine's own Chrome).
+func browserGUI() string {
+	if browser.Available() {
+		return "yes"
+	}
+	return "no"
+}
+
 func structuredGUI() string {
 	if a11y.Available() {
 		return "yes"
@@ -49,7 +59,7 @@ func Collect(deviceID, agentVersion string) *SystemInfo {
 		// Declared to the panel. gui_structured is full when the desktop exposes
 		// its accessibility tree (AT-SPI): elements by role/name, no screenshots.
 		Capabilities: map[string]string{
-			"shell": "yes", "gui_structured": structuredGUI(), "gui_visual": "yes", "browser": "no",
+			"shell": "yes", "gui_structured": structuredGUI(), "gui_visual": "yes", "browser": browserGUI(),
 		},
 		UpdatedAt:     time.Now().UTC(),
 		Timezone:      time.Now().Location().String(),

@@ -16,6 +16,7 @@ const mcpInstructions = `Controla los equipos de Jeisson que tienen el agente om
 - Prefiere execute_shell_command cuando la tarea se pueda hacer por terminal; usa la GUI para lo que solo se hace con ventanas.
 - ESTRUCTURA PRIMERO, capturas después: para ver y actuar sobre una interfaz usa control_gui action=tree (árbol de accesibilidad con roles, nombres, límites y acciones) y luego click_element / type_element / focus_element por nombre, rol o id del elemento. Solo si el árbol no está disponible (el servicio de accesibilidad apagado, una app que no lo expone, un juego o un lienzo) pasa a capturas: get_device_screenshot, y clic/teclado por coordenadas, verificando con otra captura.
 - En Android, tree devuelve el árbol de accesibilidad del teléfono; los toques se hacen con control_gui click usando el centro de los límites que trae el árbol (sin captura).
+- Navegador real del equipo: si la tarjeta muestra 'navegador' disponible, usa la herramienta browser (status, tabs, execute) para trabajar en el Chrome del equipo con las sesiones abiertas; también estructura (DOM/selectores) primero. Steel sigue siendo para navegadores aislados.
 - Si una herramienta responde que el control está en pausa, no reintentes ni busques otra vía: avísale a Jeisson (él lo reanuda desde el panel omni).
 - Todo lo que hagas queda registrado en el historial del panel.
 - No envíes SMS, no respondas notificaciones, no borres archivos, no cierres ventanas con trabajo sin guardar ni ejecutes comandos destructivos o con sudo si Jeisson no lo pidió.`

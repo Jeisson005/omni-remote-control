@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Jeisson005/omni-remote-control/client-linux/internal/browser"
 	"github.com/Jeisson005/omni-remote-control/client-linux/internal/config"
 	"github.com/Jeisson005/omni-remote-control/client-linux/internal/events"
 	"github.com/Jeisson005/omni-remote-control/client-linux/internal/executor"
@@ -271,6 +272,10 @@ func (a *AgentClient) handleServerMessage(msg *WSMessage) {
 				timeoutSec = int(t)
 			}
 			res = executor.ExecuteShell(cmdStr, time.Duration(timeoutSec)*time.Second)
+		} else if cmdReq.Type == "browser" {
+			action, _ := cmdReq.Payload["action"].(string)
+			a.overlay.NotifyActivity("navegador: " + action)
+			res = browser.Execute(cmdReq.Payload)
 		} else if cmdReq.Type == "collect_telemetry" || cmdReq.Type == "telemetry" {
 			data := a.collector.Collect(a.cfg.DeviceID)
 			jsonData, err := json.Marshal(data)

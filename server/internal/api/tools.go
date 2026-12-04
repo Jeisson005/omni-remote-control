@@ -77,23 +77,23 @@ var toolDefs = []toolDef{
 			"Solo si el árbol no está disponible o la app no lo expone, usa capturas: get_device_screenshot y luego click/move/type/key con coordenadas reales. " +
 			"Otras acciones: click (x, y, button), double_click (x, y), move (x, y), scroll (direction up/down, amount), type (text), key (xdotool: Return, ctrl+l, alt+Tab), list_windows, focus_window (window_id/título), close_window, mouse_location.",
 		Properties: map[string]any{
-			"device_id": deviceIDProp,
-			"action":    prop("string", "tree, click_element, type_element, focus_element, click, double_click, move, scroll, type, key, list_windows, focus_window, close_window, mouse_location"),
+			"device_id":      deviceIDProp,
+			"action":         prop("string", "tree, click_element, type_element, focus_element, click, double_click, move, scroll, type, key, list_windows, focus_window, close_window, mouse_location"),
 			"element":        prop("string", "ID del elemento devuelto por tree para actuar sobre él"),
 			"element_action": prop("string", "Acción del elemento para click_element (p. ej. Click, Activate, Press); por defecto la primera tipo click/press/activate/toggle"),
-			"name":      prop("string", "Nombre o texto del elemento a buscar (click_element/type_element/focus_element)"),
-			"role":      prop("string", "Rol del elemento a buscar (button, entry, menu item, check box…)"),
-			"app":       prop("string", "Nombre de la aplicación (filtra tree y las búsquedas; p. ej. 'Chrome', 'xed')"),
-			"text":      prop("string", "Texto a escribir (type o type_element)"),
-			"max_depth": prop("integer", "tree: profundidad máxima (default 6)"),
-			"max_nodes": prop("integer", "tree: máximo de nodos (default 400)"),
-			"x":         prop("integer", "Coordenada X en la pantalla real (solo acciones por captura)"),
-			"y":         prop("integer", "Coordenada Y en la pantalla real (solo acciones por captura)"),
-			"button":    prop("integer", "Botón del ratón para click (1 izquierdo, 2 medio, 3 derecho)"),
-			"direction": prop("string", "up o down (scroll)"),
-			"amount":    prop("integer", "Pasos de scroll (default 3)"),
-			"key":       prop("string", "Tecla o atajo (key)"),
-			"window_id": prop("string", "ID (de list_windows) o parte del título de la ventana"),
+			"name":           prop("string", "Nombre o texto del elemento a buscar (click_element/type_element/focus_element)"),
+			"role":           prop("string", "Rol del elemento a buscar (button, entry, menu item, check box…)"),
+			"app":            prop("string", "Nombre de la aplicación (filtra tree y las búsquedas; p. ej. 'Chrome', 'xed')"),
+			"text":           prop("string", "Texto a escribir (type o type_element)"),
+			"max_depth":      prop("integer", "tree: profundidad máxima (default 6)"),
+			"max_nodes":      prop("integer", "tree: máximo de nodos (default 400)"),
+			"x":              prop("integer", "Coordenada X en la pantalla real (solo acciones por captura)"),
+			"y":              prop("integer", "Coordenada Y en la pantalla real (solo acciones por captura)"),
+			"button":         prop("integer", "Botón del ratón para click (1 izquierdo, 2 medio, 3 derecho)"),
+			"direction":      prop("string", "up o down (scroll)"),
+			"amount":         prop("integer", "Pasos de scroll (default 3)"),
+			"key":            prop("string", "Tecla o atajo (key)"),
+			"window_id":      prop("string", "ID (de list_windows) o parte del título de la ventana"),
 		},
 		Required: []string{"device_id", "action"},
 	},
@@ -110,6 +110,19 @@ var toolDefs = []toolDef{
 			"height":    prop("integer", "Recorte: alto"),
 		},
 		Required: []string{"device_id"},
+	},
+	{
+		Name: "browser",
+		Description: "Controla el navegador REAL del equipo (Chrome con la extensión browse y las sesiones que el usuario tenga abiertas), sin capturas. Acciones: status; tabs (listar/abrir/cerrar pestañas; arguments {action: \"new\"|\"list\"|\"close\", url, id, group}); " +
+			"execute (JavaScript con `page` estilo Playwright: code). Prefiérelo para páginas web antes que las capturas; Steel sigue siendo para automatización aislada en el servidor. Solo en equipos cuya tarjeta muestre 'navegador' disponible.",
+		Properties: map[string]any{
+			"device_id": deviceIDProp,
+			"action":    prop("string", "status, tabs o execute"),
+			"code":      prop("string", "JavaScript para execute: recibe page (page.goto, page.click(selector), page.fill(selector, texto), page.evaluate…), context, snapshot(), ref()"),
+			"arguments": map[string]any{"type": "object", "description": "Argumentos de tabs (action new/list/close, url, id, group, keepOpen) o de la herramienta para action=call"},
+			"tool":      prop("string", "Para action=call: nombre de la herramienta del relé (status, tabs, execute)"),
+		},
+		Required: []string{"device_id", "action"},
 	},
 	{
 		Name:        "get_device_events",
@@ -285,6 +298,37 @@ func (s *Server) runTool(ctx context.Context, name string, args map[string]any) 
 			return nil, err
 		}
 		return &toolResult{Data: metrics}, nil
+
+	case "browser":
+		action := argStr(args, "action")
+		if action == "" {
+			return nil, badRequest("action is required")
+		}
+		payload := map[string]any{"action": action}
+		if code := argStr(args, "code"); code != "" {
+			payload["code"] = code
+		}
+		if t := argStr(args, "tool"); t != "" {
+			payload["tool"] = t
+		}
+		if a, ok := args["arguments"].(map[string]any); ok {
+			payload["arguments"] = a
+		}
+		res, err := s.sendCommand(ctx, deviceID, "browser", payload, 120*time.Second)
+		if err != nil {
+			return nil, err
+		}
+		if res.ExitCode != 0 {
+			return nil, fmt.Errorf("browser: %s", firstNonEmpty(res.Error, "non-zero exit code"))
+		}
+		out := strings.TrimSpace(res.Output)
+		if out == "" {
+			out = "{}"
+		}
+		if json.Valid([]byte(out)) {
+			return &toolResult{Data: json.RawMessage(out)}, nil
+		}
+		return &toolResult{Data: out}, nil
 
 	case "execute_shell_command":
 		command := argStr(args, "command")
