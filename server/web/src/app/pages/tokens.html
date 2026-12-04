@@ -1,0 +1,50 @@
+<div class="intro">
+  <form class="create" (ngSubmit)="create()">
+    <input pInputText name="name" [(ngModel)]="name" placeholder="Nombre del equipo nuevo (p. ej. celular)" maxlength="80" required />
+    <p-button type="submit" label="Crear llave" icon="pi pi-plus" [loading]="creating()" [disabled]="!name.trim()" />
+  </form>
+  <p class="muted small">Cada llave se ata al primer equipo que la usa y solo se muestra una vez. Revocarla desconecta el equipo.</p>
+</div>
+
+<p-table [value]="tokens()" [loading]="loading()" styleClass="tokens" size="small" [rowHover]="true">
+  <ng-template #header>
+    <tr><th>Nombre</th><th>Equipo</th><th>Creada</th><th>Último uso</th><th>Estado</th><th style="width: 7rem"></th></tr>
+  </ng-template>
+  <ng-template #body let-t>
+    <tr [class.revoked]="t.revoked_at">
+      <td class="name">{{ t.name }}</td>
+      <td>
+        @if (t.device_id) { {{ api.deviceName(t.device_id) }} } @else { <span class="muted">sin usar</span> }
+      </td>
+      <td class="mono">{{ dateTime(t.created_at) }}</td>
+      <td [pTooltip]="t.last_used_at ? dateTime(t.last_used_at) : ''">{{ ago(t.last_used_at) }}</td>
+      <td>
+        @if (t.revoked_at) { <p-tag severity="secondary" value="Revocada" [rounded]="true" /> }
+        @else { <p-tag severity="success" value="Activa" [rounded]="true" /> }
+      </td>
+      <td class="right">
+        @if (!t.revoked_at) {
+          <p-button label="Revocar" icon="pi pi-ban" severity="danger" size="small" [text]="true" (onClick)="revoke(t)" />
+        }
+      </td>
+    </tr>
+  </ng-template>
+  <ng-template #emptymessage><tr><td colspan="6" class="empty">No hay llaves.</td></tr></ng-template>
+</p-table>
+
+<p-dialog [(visible)]="createdOpen" [modal]="true" [closable]="true" (onHide)="closeCreated()" [style]="{ width: 'min(680px, 94vw)' }"
+  [header]="'Llave para «' + (created()?.name ?? '') + '»'">
+  @if (created(); as c) {
+    <p-message severity="warn" icon="pi pi-exclamation-triangle">Cópiala ahora: no se vuelve a mostrar.</p-message>
+    <div class="token-box">
+      <code>{{ c.token }}</code>
+      <p-button icon="pi pi-copy" label="Copiar" (onClick)="copy(c.token)" />
+    </div>
+    <h4>Cómo usarla</h4>
+    <ul class="howto">
+      <li><strong>Linux:</strong> <code>OMNI_TOKEN=&lt;llave&gt; ./client-linux/install.sh</code></li>
+      <li><strong>Windows:</strong> <code>.\install.ps1 -Token &lt;llave&gt;</code></li>
+      <li><strong>Android:</strong> pégala en la app con la URL <code>https://orc.jeisson.top</code></li>
+    </ul>
+  }
+</p-dialog>

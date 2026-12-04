@@ -1,0 +1,61 @@
+<div class="toolbar">
+  <p-select [options]="deviceOptions()" [ngModel]="deviceFilter()" (ngModelChange)="setDevice($event)" optionLabel="label" optionValue="value" styleClass="filter" />
+  <p-select [options]="actorOptions" [ngModel]="actorFilter()" (ngModelChange)="actorFilter.set($event)" optionLabel="label" optionValue="value" styleClass="filter" />
+  <p-iconfield class="search">
+    <p-inputicon class="pi pi-search" />
+    <input pInputText type="search" placeholder="Buscar en acciones y resultados" [ngModel]="text()" (ngModelChange)="text.set($event)" />
+  </p-iconfield>
+  <span class="spacer"></span>
+  <p-button icon="pi pi-refresh" severity="secondary" [text]="true" (onClick)="load()" pTooltip="Actualizar" />
+</div>
+
+<p-table [value]="filtered()" dataKey="id" [expandedRowKeys]="expanded" [loading]="loading()" [rowHover]="true"
+  [scrollable]="true" styleClass="activity" size="small">
+  <ng-template #header>
+    <tr>
+      <th style="width: 2.5rem"></th>
+      <th style="width: 13rem">Hora</th>
+      <th style="width: 11rem">Equipo</th>
+      <th style="width: 7rem">Origen</th>
+      <th>Acción</th>
+      <th style="width: 10rem">Estado</th>
+      <th style="width: 6rem" class="right">Duración</th>
+    </tr>
+  </ng-template>
+  <ng-template #body let-c let-isExpanded="expanded">
+    <tr class="row" [pRowToggler]="c">
+      <td><i class="pi" [class.pi-chevron-down]="isExpanded" [class.pi-chevron-right]="!isExpanded"></i></td>
+      <td class="mono nowrap" [pTooltip]="c.created_at">{{ dateTime(c.created_at) }}</td>
+      <td class="ellipsis">{{ api.deviceName(c.device_id) }}</td>
+      <td><p-tag [severity]="actor(c).severity" [icon]="actor(c).icon" [value]="actor(c).label" /></td>
+      <td class="mono ellipsis action" [title]="summary(c)">{{ summary(c) }}</td>
+      <td><p-tag [severity]="status(c).severity" [value]="status(c).label" [rounded]="true" /></td>
+      <td class="mono right">{{ duration(c) }}</td>
+    </tr>
+  </ng-template>
+  <ng-template #expandedrow let-c>
+    <tr class="detail">
+      <td colspan="7">
+        <div class="detail-grid">
+          <div>
+            <h4>Parámetros</h4>
+            <pre class="out">{{ c.payload | json }}</pre>
+          </div>
+          <div>
+            @if (c.output) { <h4>Salida</h4><pre class="out">{{ c.output }}</pre> }
+            @if (c.error) { <h4>Error</h4><pre class="out err">{{ c.error }}</pre> }
+            @if (!c.output && !c.error) { <h4>Salida</h4><p class="muted">Sin salida.</p> }
+          </div>
+        </div>
+        <span class="muted small">ID {{ c.id }} · tipo {{ c.type }}</span>
+      </td>
+    </tr>
+  </ng-template>
+  <ng-template #emptymessage>
+    <tr><td colspan="7" class="empty">Sin actividad con estos filtros.</td></tr>
+  </ng-template>
+</p-table>
+
+@if (hasMore()) {
+  <div class="more"><p-button label="Cargar más" icon="pi pi-angle-down" severity="secondary" [outlined]="true" (onClick)="load(true)" /></div>
+}

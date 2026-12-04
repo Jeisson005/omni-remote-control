@@ -1,0 +1,16 @@
+.intro { margin-bottom: 14px; }
+.create { display: flex; gap: 10px; flex-wrap: wrap; }
+.create input { width: 360px; max-width: 100%; }
+:host ::ng-deep .tokens { border: 1px solid var(--p-content-border-color); border-radius: 12px; overflow: hidden; }
+.name { font-weight: 500; }
+.revoked td { opacity: .55; }
+.right { text-align: right; }
+.empty { text-align: center; padding: 32px; color: var(--p-text-muted-color); }
+.token-box { display: flex; gap: 10px; align-items: center; margin: 16px 0; }
+.token-box code {
+  flex: 1; word-break: break-all; padding: 10px 12px; border-radius: 8px;
+  background: var(--p-surface-950); border: 1px solid var(--p-content-border-color);
+}
+h4 { margin: 8px 0 4px; font-weight: 500; }
+.howto { margin: 0; padding-left: 18px; line-height: 1.9; }
+.howto code { background: var(--p-surface-800); padding: 1px 6px; border-radius: 4px; }

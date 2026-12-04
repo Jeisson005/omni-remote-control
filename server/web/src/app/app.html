@@ -1,0 +1,48 @@
+<p-toast position="bottom-right" />
+<p-confirmdialog />
+
+<header class="topbar">
+  <div class="brand">
+    <img src="favicon.svg" alt="" width="30" height="30" />
+    <div>
+      <h1>Omni</h1>
+      <span class="muted small">
+        @if (api.error(); as err) {
+          <i class="pi pi-exclamation-triangle"></i> {{ err }}
+        } @else {
+          {{ api.online() }} de {{ api.devices().length }} equipos en línea
+        }
+      </span>
+    </div>
+  </div>
+
+  <nav class="tabs">
+    @for (t of tabs; track t.path) {
+      <a [routerLink]="t.path" routerLinkActive="active"><i [class]="t.icon"></i>{{ t.label }}</a>
+    }
+  </nav>
+
+  <div class="actions">
+    @if (api.refreshedAt(); as at) {
+      <span class="muted small refreshed"><i class="pi pi-sync"></i> {{ clock.format(at) }}</span>
+    }
+    @if (api.control().paused_all) {
+      <p-button label="Reanudar control" icon="pi pi-play" severity="success" (onClick)="togglePauseAll()" />
+    } @else {
+      <p-button label="Pausar todo" icon="pi pi-pause" severity="danger" [outlined]="true" (onClick)="togglePauseAll()"
+        pTooltip="Bloquea al instante los comandos de los agentes de IA" />
+    }
+  </div>
+</header>
+
+@if (api.control().paused_all) {
+  <div class="banner">
+    <p-message severity="error" icon="pi pi-pause-circle" styleClass="w-full">
+      Control remoto en <strong>pausa</strong>: los agentes de IA no pueden ejecutar nada. Tú, desde este panel, sí.
+    </p-message>
+  </div>
+}
+
+<main>
+  <router-outlet />
+</main>

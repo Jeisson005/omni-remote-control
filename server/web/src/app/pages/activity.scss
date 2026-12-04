@@ -1,0 +1,20 @@
+.toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+:host ::ng-deep .filter { min-width: 200px; }
+.search input { width: 320px; }
+.spacer { flex: 1; }
+:host ::ng-deep .activity { border: 1px solid var(--p-content-border-color); border-radius: 12px; overflow: hidden; }
+.row { cursor: pointer; }
+.nowrap { white-space: nowrap; }
+.ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 0; }
+.action { color: var(--p-text-color); }
+.right { text-align: right; }
+.detail td { background: var(--p-surface-950); }
+.detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 16px; }
+.detail h4 { margin: 4px 0 0; font-size: 12px; font-weight: 500; color: var(--p-text-muted-color); }
+pre.err { color: var(--p-red-300); }
+.empty { text-align: center; padding: 32px; color: var(--p-text-muted-color); }
+.more { display: flex; justify-content: center; margin-top: 14px; }
+@media (max-width: 860px) {
+  .search input { width: 100%; }
+  .detail-grid { grid-template-columns: 1fr; }
+}

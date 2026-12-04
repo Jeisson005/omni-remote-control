@@ -33,7 +33,14 @@ Hay dos credenciales, ambas como `Authorization: Bearer <secreto>`:
 
 ### Panel web (`https://omni.<dominio>`)
 
-Para supervisar a las IAs, protegido con la contraseña compartida de nginx (`nginx/auth/.htpasswd`); nginx agrega la llave del panel por detrás, así que nunca llega al navegador. Código en `server/web/` (HTML/CSS/JS sin compilación, incluido en el binario).
+Para supervisar a las IAs, protegido con la contraseña compartida de nginx (`nginx/auth/.htpasswd`); nginx agrega la llave del panel por detrás, así que nunca llega al navegador.
+
+Código en `server/web/`: **Angular 21 + PrimeNG 21.1.10** (tema Aura oscuro). PrimeNG está fijado en 21.1.10 a propósito: es la última versión MIT; desde la 22 PrimeNG ("PrimeUI") exige una llave de licencia (gratuita para personas y empresas pequeñas, en primeui.dev) y sin ella muestra un aviso. El Dockerfile compila el panel con Node y lo incluye en el binario de Go (`go:embed`); rutas con hash (`#/actividad`) porque el servidor solo sirve archivos.
+
+```bash
+cd server/web && npm ci && npx ng build     # -> dist/browser (lo que embebe web.go)
+npx ng serve --proxy-config ...             # desarrollo, con un proxy que agregue la llave del panel
+```
 
 - **Equipos:** en línea o no, CPU, RAM, batería, red, IP pública; ver la pantalla en vivo, telemetría en vivo y eventos.
 - **Actividad:** historial de todo lo que se ejecutó (hora, equipo, origen IA/API/Panel, acción, estado, duración, parámetros y salida), con filtros y búsqueda.

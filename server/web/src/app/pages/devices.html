@@ -1,0 +1,111 @@
+@if (!api.refreshedAt() && !api.error()) {
+  <div class="grid">
+    @for (i of [1, 2]; track i) {
+      <p-card><p-skeleton height="14rem" /></p-card>
+    }
+  </div>
+} @else if (api.devices().length === 0) {
+  <div class="empty">
+    <i class="pi pi-desktop"></i>
+    <h3>Aún no hay equipos registrados</h3>
+    <p class="muted">Crea una llave en la pestaña <strong>Llaves</strong> e instala el agente en el equipo.</p>
+  </div>
+} @else {
+  <div class="grid">
+    @for (d of api.devices(); track d.id) {
+      <p-card styleClass="device" [class.offline]="d.status !== 'online'">
+        <div class="head">
+          <div class="title">
+            <span class="os"><i [class]="d.os === 'android' ? 'pi pi-mobile' : d.os === 'windows' ? 'pi pi-microsoft' : 'pi pi-desktop'"></i></span>
+            <div>
+              <h3>{{ d.name }}</h3>
+              <span class="muted small">{{ d.system_info?.os_version || d.platform }}</span>
+            </div>
+          </div>
+          <div class="tags">
+            <p-tag [severity]="severity(d)" [value]="d.status === 'online' ? 'En línea' : 'Desconectado'" [rounded]="true" />
+            @if (d.paused) {
+              <p-tag severity="danger" icon="pi pi-pause" [value]="devicePaused(d) ? 'En pausa' : 'Pausa general'" [rounded]="true" />
+            }
+          </div>
+        </div>
+
+        <div class="metrics">
+          <div class="metric">
+            <span class="label">CPU</span>
+            <span class="value">{{ d.telemetry?.cpu_usage_pct != null ? (d.telemetry!.cpu_usage_pct! | number: '1.0-0') + '%' : '—' }}</span>
+            <p-progressbar [value]="d.telemetry?.cpu_usage_pct ?? 0" [showValue]="false" [class]="meterClass(d.telemetry?.cpu_usage_pct)" />
+          </div>
+          <div class="metric">
+            <span class="label">RAM</span>
+            <span class="value">{{ d.telemetry?.ram_usage_pct != null ? (d.telemetry!.ram_usage_pct! | number: '1.0-0') + '%' : '—' }}</span>
+            <p-progressbar [value]="d.telemetry?.ram_usage_pct ?? 0" [showValue]="false" [class]="meterClass(d.telemetry?.ram_usage_pct)" />
+          </div>
+          <div class="metric">
+            <span class="label">Batería</span>
+            <span class="value">
+              @if (d.telemetry?.battery_pct != null) {
+                {{ d.telemetry!.battery_pct! | number: '1.0-0' }}%
+                @if (d.telemetry?.is_charging) { <i class="pi pi-bolt charging" pTooltip="Cargando"></i> }
+              } @else { — }
+            </span>
+            <p-progressbar [value]="d.telemetry?.battery_pct ?? 0" [showValue]="false" />
+          </div>
+        </div>
+
+        <dl class="facts">
+          <dt>Visto</dt><dd [pTooltip]="dateTime(d.last_seen_at)">{{ ago(d.last_seen_at) }}</dd>
+          <dt>Red</dt><dd>{{ d.telemetry?.network_name || d.system_info?.network_name || '—' }}</dd>
+          <dt>IP pública</dt><dd class="mono">{{ d.telemetry?.public_ip || d.system_info?.public_ip || '—' }}</dd>
+          <dt>Hardware</dt><dd>{{ d.system_info?.cpu_cores || '?' }} núcleos · {{ bytes(d.system_info?.ram_total_bytes) }} RAM</dd>
+          <dt>Agente</dt><dd>{{ d.system_info?.agent_version || '—' }} · telemetría {{ ago(d.telemetry?.recorded_at) }}</dd>
+        </dl>
+
+        <div class="actions">
+          <p-button label="Ver pantalla" icon="pi pi-eye" size="small" [disabled]="d.status !== 'online'" (onClick)="showScreenshot(d)" />
+          <p-button label="En vivo" icon="pi pi-bolt" size="small" severity="secondary" [outlined]="true"
+            [loading]="!!busy()[d.id]" [disabled]="d.status !== 'online'" (onClick)="liveTelemetry(d)" pTooltip="Pedir telemetría ahora" />
+          <p-button label="Eventos" icon="pi pi-list" size="small" severity="secondary" [outlined]="true" (onClick)="showEvents(d)" />
+          <span class="spacer"></span>
+          <p-button [label]="devicePaused(d) ? 'Reanudar' : 'Pausar'" [icon]="devicePaused(d) ? 'pi pi-play' : 'pi pi-pause'" size="small"
+            [severity]="devicePaused(d) ? 'success' : 'danger'" [text]="!devicePaused(d)" (onClick)="togglePause(d)"
+            [pTooltip]="devicePaused(d) ? 'Las IAs vuelven a poder controlar este equipo' : 'Bloquear los comandos de las IAs en este equipo'" />
+        </div>
+      </p-card>
+    }
+  </div>
+}
+
+<p-dialog [(visible)]="shotOpen" [modal]="true" [dismissableMask]="true" [style]="{ width: 'min(1400px, 96vw)' }"
+  [header]="'Pantalla de ' + (shot()?.device?.name ?? '')" [maximizable]="true">
+  @if (shot(); as s) {
+    @if (s.error) {
+      <p class="error"><i class="pi pi-times-circle"></i> No se pudo capturar: {{ s.error }}</p>
+    } @else if (s.url) {
+      <img class="screenshot" [class.dim]="s.loading" [src]="s.url" [alt]="'Pantalla de ' + s.device.name" />
+    } @else {
+      <p-skeleton height="24rem" />
+    }
+  }
+  <ng-template #footer>
+    <span class="muted small footnote">Captura hecha desde el panel (queda en el historial como “Panel”){{ shot()?.at ? ' · ' + shot()?.at : '' }}</span>
+    <p-button label="Actualizar" icon="pi pi-refresh" [loading]="!!shot()?.loading" (onClick)="showScreenshot(shot()!.device)" />
+  </ng-template>
+</p-dialog>
+
+<p-dialog [(visible)]="eventsOpen" [modal]="true" [dismissableMask]="true" [style]="{ width: 'min(900px, 96vw)' }"
+  [header]="'Eventos de ' + (events()?.device?.name ?? '')">
+  <p-table [value]="events()?.rows ?? []" [loading]="!!events()?.loading" [scrollable]="true" scrollHeight="60vh" size="small">
+    <ng-template #header>
+      <tr><th style="width: 11rem">Hora</th><th style="width: 12rem">Evento</th><th>Mensaje</th></tr>
+    </ng-template>
+    <ng-template #body let-e>
+      <tr>
+        <td class="mono">{{ dateTime(e.created_at) }}</td>
+        <td><p-tag [severity]="eventSeverity(e.severity)" [value]="e.event_type" /></td>
+        <td>{{ e.message }}</td>
+      </tr>
+    </ng-template>
+    <ng-template #emptymessage><tr><td colspan="3" class="muted">Sin eventos.</td></tr></ng-template>
+  </p-table>
+</p-dialog>

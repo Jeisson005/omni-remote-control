@@ -76,14 +76,16 @@ func isDeviceRoute(r *http.Request) bool {
 		(parts[4] == "telemetry" || parts[4] == "events" || parts[4] == "fcm-token")
 }
 
-// isStatic tells requests for the panel's own files (no data in them).
+// isStatic tells requests for the panel's own files (no data in them):
+// any GET outside the API, MCP, device socket and health endpoints. Unknown
+// paths get the file server's 404.
 func isStatic(r *http.Request) bool {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return false
 	}
-	return r.URL.Path == "/" || r.URL.Path == "/index.html" ||
-		(!strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/mcp") &&
-			!strings.HasPrefix(r.URL.Path, "/ws/") && strings.Count(r.URL.Path, "/") == 1 && strings.Contains(r.URL.Path, "."))
+	p := r.URL.Path
+	return !strings.HasPrefix(p, "/api/") && p != "/mcp" && !strings.HasPrefix(p, "/mcp/") &&
+		!strings.HasPrefix(p, "/ws/") && p != "/health"
 }
 
 func (s *Server) authorize(next http.Handler) http.Handler {
