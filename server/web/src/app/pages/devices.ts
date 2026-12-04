@@ -135,9 +135,10 @@ export class DevicesPage implements OnDestroy {
       const rows = await this.api.telemetryHistory(s.device.id, since);
       const cur = this.series();
       if (!cur || cur.device.id !== s.device.id || cur.kind !== s.kind || cur.hours !== s.hours) return;
+      const field = s.kind === 'network' ? 'network_name' : 'public_ip';
       const map = new Map<string, SeriesRow>();
       for (const r of rows) {
-        const value = ((r as any)[s.kind] as string | undefined)?.trim();
+        const value = ((r as any)[field] as string | undefined)?.trim();
         if (!value) continue;
         const t = +new Date(r.recorded_at ?? 0);
         if (!Number.isFinite(t)) continue;
