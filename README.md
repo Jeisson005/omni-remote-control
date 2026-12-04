@@ -59,7 +59,8 @@ Las escrituras del panel exigen la cabecera `X-Panel: 1` (protección CSRF: la c
 ```
 
 - Escucha solo en `127.0.0.1:8097`; nginx lo publica como `https://orc.<dominio>` con `location ~ ^/(ws/devices|api/|mcp)` (WebSocket + streaming, `proxy_read_timeout 900s`, `proxy_buffering off`, límite de peticiones) y `location / { return 404; }`.
-- PostgreSQL no publica puertos; `vps-tools/backup` la respalda cada noche (detecta el contenedor solo).
+- Base de datos: la base `omni` (con su propio rol) dentro del Postgres compartido de `vps-tools/postgres`, vía PgBouncer (`vps-pgbouncer:5432` en la red `postgres-apps`). `install_server.sh` la crea con `create_app_db.sh` (idempotente); ese stack tiene que estar arriba antes. `vps-tools/backup` la respalda cada noche junto con las demás bases.
+- Retención: la telemetría horaria se guarda `OMNI_RETENTION_TELEMETRY_DAYS` días (90) y comandos, eventos, notificaciones y SMS `OMNI_RETENTION_HISTORY_DAYS` (180); el servidor purga al arrancar y cada 24 h (0 = guardar para siempre). Los equipos, sus tokens y su ficha nunca se purgan.
 
 ### Conectar un agente de IA (MCP)
 
@@ -185,7 +186,7 @@ omni-remote-control/
 ## 🚀 Prueba local con Docker
 
 ```bash
-./scripts/install_server.sh                         # servidor + PostgreSQL (necesita la red de nginx: NGINX_NETWORK)
+./scripts/install_server.sh                         # servidor (necesita vps-tools/postgres arriba y la red de nginx: NGINX_NETWORK)
 OMNI_TEST_TOKEN=$(./scripts/enroll.sh xvfb | awk '/^token:/{print $2}') \
   docker compose --profile test up -d --build client-linux   # agente en un escritorio virtual (Xvfb)
 ```

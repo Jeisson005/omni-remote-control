@@ -38,6 +38,11 @@ func Connect(dsn string) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("could not connect to database: %w", err)
 	}
+	// The database is shared (vps-tools Postgres behind PgBouncer): keep the
+	// pool small so omni never takes more than its share of connections.
+	conn.SetMaxOpenConns(5)
+	conn.SetMaxIdleConns(2)
+	conn.SetConnMaxIdleTime(5 * time.Minute)
 
 	d := &DB{conn: conn}
 	if err := d.migrate(); err != nil {

@@ -1,28 +1,11 @@
-# Omni Remote Control server: Go API + MCP + device WebSocket, and PostgreSQL.
+# Omni Remote Control server: Go API + MCP + device WebSocket.
 #   127.0.0.1:${OMNI_PORT:-8097} only.
+#   Database: the shared vps-tools Postgres (its own "omni" database and role,
+#   created with vps-tools/postgres/scripts/create_app_db.sh), via PgBouncer
+#   on the external network ${POSTGRES_APPS_NETWORK:-postgres-apps}.
 #   (/ws/devices, /api/, /mcp). Secrets live in .env (scripts/install_server.sh).
 #   Devices: one token each (scripts/enroll.sh). Admin/MCP: OMNI_ADMIN_KEY.
 services:
-  postgres:
-    image: postgres:16-alpine
-    container_name: omni-postgres
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: omni
-      POSTGRES_PASSWORD: ${OMNI_DB_PASSWORD:?set OMNI_DB_PASSWORD (scripts/install_server.sh)}
-      POSTGRES_DB: omni
-    volumes:
-      - omni_pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U omni -d omni"]
-      interval: 10s
-      timeout: 3s
-      retries: 10
-    deploy:
-      resources:
-        limits: { memory: "${OMNI_DB_MEM_LIMIT:-256M}" }
-    logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
-
   server:
     build:
       context: ./server
@@ -31,7 +14,10 @@ services:
     restart: unless-stopped
     environment:
       PORT: "8097"
-      DATABASE_URL: postgres://omni:${OMNI_DB_PASSWORD}@postgres:5432/omni?sslmode=disable
+      DATABASE_URL: postgres://omni:${OMNI_DB_PASSWORD:?set OMNI_DB_PASSWORD (scripts/install_server.sh)}@${OMNI_DB_HOST:-vps-pgbouncer}:5432/omni?sslmode=disable
+      # History kept, in days (0 = forever); purged daily
+      OMNI_RETENTION_TELEMETRY_DAYS: ${OMNI_RETENTION_TELEMETRY_DAYS:-90}
+      OMNI_RETENTION_HISTORY_DAYS: ${OMNI_RETENTION_HISTORY_DAYS:-180}
       OMNI_ADMIN_KEY: ${OMNI_ADMIN_KEY:?set OMNI_ADMIN_KEY (scripts/install_server.sh)}
       OMNI_PANEL_KEY: ${OMNI_PANEL_KEY:-}
       # Optional: Firebase service account to wake Android devices (see README)
@@ -40,13 +26,11 @@ services:
       TZ: ${TZ:-America/Bogota}
     ports:
       - "127.0.0.1:${OMNI_PORT:-8097}:8097"
-    depends_on:
-      postgres: { condition: service_healthy }
     deploy:
       resources:
         limits: { memory: "${OMNI_MEM_LIMIT:-256M}" }
     logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
-    networks: [default, nginx-network]
+    networks: [default, nginx-network, postgres-apps]
 
   # Linux agent in a virtual X11 desktop, for end-to-end tests only:
   #   OMNI_TEST_TOKEN=<token from enroll.sh> docker compose --profile test up -d client-linux
@@ -63,11 +47,11 @@ services:
       DISPLAY: ":99"
     depends_on: [server]
 
-volumes:
-  omni_pgdata:
-
 networks:
   default:
   nginx-network:
     name: ${NGINX_NETWORK:-nginx_default}
+    external: true
+  postgres-apps:
+    name: ${POSTGRES_APPS_NETWORK:-postgres-apps}
     external: true

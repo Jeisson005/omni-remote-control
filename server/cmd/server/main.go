@@ -37,6 +37,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("Database initialization error: %v", err)
 	}
+	database.RunRetention(db.RetentionFromEnv())
 
 	pushClient := push.NewFromEnv()
 	panelKey := os.Getenv("OMNI_PANEL_KEY")
