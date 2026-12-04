@@ -9,16 +9,43 @@
   background: color-mix(in srgb, var(--tui-background-accent-1) 18%, transparent); color: var(--tui-text-action);
 }
 .badges { display: flex; gap: 0.375rem; flex-wrap: wrap; justify-content: flex-end; }
-.metrics { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.625rem; }
-.metric { background: var(--tui-background-neutral-1); border-radius: 0.75rem; padding: 0.625rem 0.75rem 0.75rem; display: flex; flex-direction: column; gap: 0.25rem; }
-.metric .label { color: var(--tui-text-secondary); font: var(--tui-typography-body-s); }
+
+/* Metrics are buttons: click opens the 8–72 h history */
+.metrics { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.625rem; }
+.metric {
+  background: var(--tui-background-neutral-1); border: 0; border-radius: 0.75rem;
+  padding: 0.625rem 0.75rem 0.75rem; display: flex; flex-direction: column; gap: 0.25rem;
+  text-align: left; color: inherit; font: inherit; cursor: pointer; transition: background 0.15s;
+}
+.metric:hover { background: color-mix(in srgb, var(--tui-background-accent-1) 12%, var(--tui-background-neutral-1)); }
+.metric .label { display: flex; align-items: center; gap: 0.375rem; color: var(--tui-text-secondary); font: var(--tui-typography-body-s); }
+.metric .label tui-icon { font-size: 0.875rem; }
 .metric .value { font: var(--tui-typography-heading-h6); font-size: 1.125rem; font-variant-numeric: tabular-nums; display: flex; align-items: center; gap: 0.25rem; }
-.metric progress { margin-top: 0.25rem; color: var(--tui-background-accent-1); }
+.metric progress { margin-top: 0.25rem; color: var(--tui-background-accent-1); width: 100%; }
 .metric progress.hot { color: var(--tui-status-warning); }
 .charging { color: var(--tui-status-warning); font-size: 1rem; }
+
+.facts dd.click {
+  display: flex; align-items: center; gap: 0.375rem; cursor: pointer; border-radius: 0.375rem;
+  padding: 0 0.25rem; margin-left: -0.25rem; transition: background 0.15s;
+}
+.facts dd.click:hover { background: var(--tui-background-neutral-1); }
+.facts dd.click tui-icon { flex: none; font-size: 0.875rem; color: var(--tui-text-secondary); }
+.facts dd.click .go { margin-left: auto; opacity: 0.7; }
+
 .actions { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; margin-top: auto; }
 .screenshot { max-width: min(1400px, 88vw); width: 100%; height: auto; display: block; border-radius: 0.5rem; border: 1px solid var(--tui-border-normal); transition: opacity 0.2s; }
 .screenshot.dim { opacity: 0.5; }
 .dialog-foot { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-top: 1rem; flex-wrap: wrap; }
 .error { color: var(--tui-status-negative); display: flex; gap: 0.5rem; align-items: center; }
 .events { max-height: 60vh; }
+
+/* History dialogs */
+.dlg-toolbar { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; margin-bottom: 0.75rem; }
+.chart-space { height: 15rem; }
+.series-row { padding: 0.5rem 0; border-top: 1px solid var(--tui-border-normal); }
+.series-top { display: flex; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; }
+.bar { position: relative; height: 0.5rem; margin-top: 0.375rem; border-radius: 0.25rem; background: var(--tui-background-neutral-1); }
+.bar span { position: absolute; top: 0; bottom: 0; border-radius: 0.25rem; background: var(--tui-background-accent-1); min-width: 2px; }
+.dlg-h { margin: 0.75rem 0 0.375rem; font: var(--tui-typography-body-m); font-weight: 600; }
+.wins { margin: 0; padding-left: 1.125rem; max-height: 12rem; overflow: auto; font: var(--tui-typography-body-s); }

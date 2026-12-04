@@ -501,7 +501,13 @@ func (d *DB) GetDevice(id string) (*models.Device, error) {
 }
 
 func (d *DB) GetTelemetry(deviceID string, limit int) ([]models.TelemetryMetric, error) {
-	if limit <= 0 || limit > 100 {
+	return d.GetTelemetrySince(deviceID, time.Time{}, limit)
+}
+
+// GetTelemetrySince is the history query behind the panel's charts: rows
+// recorded at or after `since` (all history when zero), newest first.
+func (d *DB) GetTelemetrySince(deviceID string, since time.Time, limit int) ([]models.TelemetryMetric, error) {
+	if limit <= 0 || limit > 2000 {
 		limit = 30
 	}
 	query := `
@@ -509,11 +515,16 @@ func (d *DB) GetTelemetry(deviceID string, limit int) ([]models.TelemetryMetric,
 		       battery_pct, is_charging, network_name, public_ip, uptime_seconds,
 		       open_windows, top_processes, recorded_at
 		FROM telemetry_metrics
-		WHERE device_id = $1
-		ORDER BY recorded_at DESC
-		LIMIT $2
-	`
-	rows, err := d.conn.Query(query, deviceID, limit)
+		WHERE device_id = $1`
+	args := []any{deviceID}
+	if since.IsZero() {
+		query += ` ORDER BY recorded_at DESC LIMIT $2`
+		args = append(args, limit)
+	} else {
+		query += ` AND recorded_at >= $2 ORDER BY recorded_at DESC LIMIT $3`
+		args = append(args, since, limit)
+	}
+	rows, err := d.conn.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}

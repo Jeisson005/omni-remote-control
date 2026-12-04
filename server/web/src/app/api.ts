@@ -4,12 +4,16 @@ import { firstValueFrom } from 'rxjs';
 import { errorText } from './kit/ui';
 
 export interface SystemInfo {
-  cpu_model?: string; cpu_cores?: number; ram_total_bytes?: number; os_version?: string;
+  cpu_model?: string; cpu_cores?: number; ram_total_bytes?: number; disk_total_bytes?: number; os_version?: string;
+  kernel_version?: string; arch?: string; ip_address?: string; mac_address?: string; timezone?: string;
   agent_version?: string; public_ip?: string; network_name?: string;
 }
+export interface WindowInfo { id: string; title: string; class?: string; }
+export interface ProcessInfo { pid: number; name: string; cpu: number; memory: number; }
 export interface Telemetry {
-  cpu_usage_pct?: number; ram_usage_pct?: number; disk_usage_pct?: number; battery_pct?: number | null;
-  is_charging?: boolean | null; network_name?: string; public_ip?: string; recorded_at?: string;
+  cpu_usage_pct?: number; ram_usage_pct?: number; ram_used_bytes?: number; disk_usage_pct?: number;
+  battery_pct?: number | null; is_charging?: boolean | null; network_name?: string; public_ip?: string;
+  uptime_seconds?: number; open_windows?: WindowInfo[]; top_processes?: ProcessInfo[]; recorded_at?: string;
 }
 export interface Device {
   id: string; name: string; os: string; platform: string; status: 'online' | 'offline'; paused: boolean;
@@ -73,6 +77,10 @@ export class Api {
   }
   events(id: string) { return this.get<DeviceEvent[]>(`/devices/${encodeURIComponent(id)}/events?limit=100`); }
   liveTelemetry(id: string) { return this.get<Telemetry>(`/devices/${encodeURIComponent(id)}/telemetry/live`); }
+  /** Telemetry history since an ISO instant (the charts ask for 8–72 h). */
+  telemetryHistory(id: string, sinceISO: string, limit = 2000) {
+    return this.get<Telemetry[]>(`/devices/${encodeURIComponent(id)}/telemetry?since=${encodeURIComponent(sinceISO)}&limit=${limit}`);
+  }
   screenshot(id: string, maxWidth = 2400) {
     return firstValueFrom(this.http.get(`${API}/devices/${encodeURIComponent(id)}/screenshot?max_width=${maxWidth}`, { responseType: 'blob' }));
   }

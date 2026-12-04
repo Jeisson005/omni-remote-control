@@ -27,32 +27,46 @@
         </div>
 
         <div class="metrics">
-          <div class="metric">
-            <span class="label">CPU</span>
+          <button type="button" class="metric" (click)="openChart(d, 'cpu_usage_pct')" [tuiHint]="'Historial de CPU (8 a 72 h)'">
+            <span class="label"><tui-icon icon="@tui.cpu" /> CPU</span>
             <span class="value">{{ d.telemetry?.cpu_usage_pct != null ? (d.telemetry!.cpu_usage_pct! | number: '1.0-0') + '%' : '—' }}</span>
             <progress tuiProgressBar size="xs" max="100" [value]="d.telemetry?.cpu_usage_pct ?? 0" [class.hot]="(d.telemetry?.cpu_usage_pct ?? 0) > 85"></progress>
-          </div>
-          <div class="metric">
-            <span class="label">RAM</span>
+          </button>
+          <button type="button" class="metric" (click)="openChart(d, 'ram_usage_pct')" [tuiHint]="'Historial de RAM (8 a 72 h)'">
+            <span class="label"><tui-icon icon="@tui.memory-stick" /> RAM</span>
             <span class="value">{{ d.telemetry?.ram_usage_pct != null ? (d.telemetry!.ram_usage_pct! | number: '1.0-0') + '%' : '—' }}</span>
             <progress tuiProgressBar size="xs" max="100" [value]="d.telemetry?.ram_usage_pct ?? 0" [class.hot]="(d.telemetry?.ram_usage_pct ?? 0) > 85"></progress>
-          </div>
-          <div class="metric">
-            <span class="label">Batería</span>
+          </button>
+          <button type="button" class="metric" (click)="openChart(d, 'battery_pct')" [tuiHint]="'Historial de batería (8 a 72 h)'">
+            <span class="label"><tui-icon icon="@tui.battery-full" /> Batería</span>
             <span class="value">
               @if (d.telemetry?.battery_pct != null) {
                 {{ d.telemetry!.battery_pct! | number: '1.0-0' }}%
-                @if (d.telemetry?.is_charging) { <tui-icon icon="@tui.zap" class="charging" [tuiHint]="'Cargando'" /> }
+                @if (d.telemetry?.is_charging) { <tui-icon icon="@tui.zap" class="charging" /> }
               } @else { — }
             </span>
             <progress tuiProgressBar size="xs" max="100" [value]="d.telemetry?.battery_pct ?? 0"></progress>
-          </div>
+          </button>
+          <button type="button" class="metric" (click)="openChart(d, 'disk_usage_pct')" [tuiHint]="'Historial de disco (8 a 72 h)'">
+            <span class="label"><tui-icon icon="@tui.hard-drive" /> Disco</span>
+            <span class="value">{{ d.telemetry?.disk_usage_pct != null ? (d.telemetry!.disk_usage_pct! | number: '1.0-0') + '%' : '—' }}</span>
+            <progress tuiProgressBar size="xs" max="100" [value]="d.telemetry?.disk_usage_pct ?? 0" [class.hot]="(d.telemetry?.disk_usage_pct ?? 0) > 90"></progress>
+          </button>
         </div>
 
         <dl class="kit-facts">
           <dt>Visto</dt><dd [tuiHint]="dateTime(d.last_seen_at)">{{ ago(d.last_seen_at) }}</dd>
-          <dt>Red</dt><dd>{{ d.telemetry?.network_name || d.system_info?.network_name || '—' }}</dd>
-          <dt>IP pública</dt><dd class="kit-mono">{{ d.telemetry?.public_ip || d.system_info?.public_ip || '—' }}</dd>
+          <dt>Red</dt>
+          <dd class="click" (click)="openSeries(d, 'network')" [tuiHint]="'Historial de redes'" role="button" tabindex="0">
+            <tui-icon icon="@tui.wifi" /> <span class="kit-ellipsis">{{ d.telemetry?.network_name || d.system_info?.network_name || '—' }}</span>
+            <tui-icon class="go" icon="@tui.chart-area" />
+          </dd>
+          <dt>IP pública</dt>
+          <dd class="click kit-mono" (click)="openSeries(d, 'public_ip')" [tuiHint]="'Historial de IPs públicas'" role="button" tabindex="0">
+            <tui-icon icon="@tui.globe" /> <span class="kit-ellipsis">{{ d.telemetry?.public_ip || d.system_info?.public_ip || '—' }}</span>
+            <tui-icon class="go" icon="@tui.chart-area" />
+          </dd>
+          <dt>Encendido</dt><dd>{{ uptime(d.telemetry?.uptime_seconds) }}</dd>
           <dt>Hardware</dt><dd>{{ d.system_info?.cpu_cores || '?' }} núcleos · {{ bytes(d.system_info?.ram_total_bytes) }} RAM</dd>
           <dt>Agente</dt><dd>{{ d.system_info?.agent_version || '—' }} · telemetría {{ ago(d.telemetry?.recorded_at) }}</dd>
         </dl>
@@ -62,6 +76,7 @@
           <button tuiButton size="s" appearance="secondary" iconStart="@tui.zap" [loading]="!!busy()[d.id]"
             [disabled]="d.status !== 'online'" (click)="liveTelemetry(d)" [tuiHint]="'Pedir telemetría ahora'">En vivo</button>
           <button tuiButton size="s" appearance="secondary" iconStart="@tui.list" (click)="showEvents(d)">Eventos</button>
+          <button tuiButton size="s" appearance="secondary" iconStart="@tui.info" (click)="openDetails(d)" [tuiHint]="'Ventanas, procesos y datos del sistema'">Detalles</button>
           <span class="kit-spacer"></span>
           <button tuiButton size="s" [appearance]="devicePaused(d) ? 'positive' : 'flat-destructive'"
             [iconStart]="devicePaused(d) ? '@tui.play' : '@tui.pause'" (click)="togglePause(d)"
@@ -73,6 +88,115 @@
     }
   </div>
 }
+
+<!-- Historial de una métrica: 8/12/24/48/72 h -->
+<ng-template [(tuiDialog)]="chartOpen" [tuiDialogOptions]="{ label: (chart()?.title ?? '') + ' · ' + (chart()?.device?.name ?? ''), size: 'l' }">
+  @if (chart(); as c) {
+    <div class="dlg-toolbar">
+      <tui-segmented size="s" [activeItemIndex]="hours.indexOf(c.hours)" (activeItemIndexChange)="setChartRange($event)">
+        @for (h of hours; track h) { <button type="button">{{ h }} h</button> }
+      </tui-segmented>
+      <span class="kit-spacer"></span>
+      @if (c.summary; as s) {
+        <span class="kit-small kit-muted">
+          ahora <strong>{{ s.last | number: '1.0-0' }}%</strong> · media {{ s.avg | number: '1.0-0' }}% · máx {{ s.max | number: '1.0-0' }}%
+        </span>
+      }
+    </div>
+    <tui-loader [loading]="c.loading" [overlay]="true">
+      @if (c.points.length > 1) {
+        <app-line-chart [points]="c.points" [min]="0" [max]="100" />
+      } @else if (!c.loading) {
+        <p class="kit-empty">Sin datos en este rango. El agente reporta cada hora; también puedes pedir una muestra con «En vivo».</p>
+      } @else {
+        <div class="chart-space"></div>
+      }
+    </tui-loader>
+  }
+</ng-template>
+
+<!-- Historial de redes o IPs públicas -->
+<ng-template [(tuiDialog)]="seriesOpen" [tuiDialogOptions]="{ label: (series()?.title ?? '') + ' · ' + (series()?.device?.name ?? ''), size: 'm' }">
+  @if (series(); as s) {
+    <div class="dlg-toolbar">
+      <tui-segmented size="s" [activeItemIndex]="hours.indexOf(s.hours)" (activeItemIndexChange)="setSeriesRange($event)">
+        @for (h of hours; track h) { <button type="button">{{ h }} h</button> }
+      </tui-segmented>
+      <span class="kit-spacer"></span>
+      <span class="kit-small kit-muted">{{ s.rows.length }} {{ s.kind === 'network' ? 'red(es)' : 'IP(s)' }} en {{ s.hours }} h</span>
+    </div>
+    <tui-loader [loading]="s.loading" [overlay]="true">
+      @for (r of s.rows; track r.value) {
+        <div class="series-row">
+          <div class="series-top">
+            <strong class="kit-mono">{{ r.value }}</strong>
+            <span class="kit-small kit-muted">{{ r.count }} muestras · {{ dt(r.first) }} → {{ dt(r.last) }}</span>
+          </div>
+          <div class="bar" [tuiHint]="dt(r.first) + ' → ' + dt(r.last)">
+            <span [style.left.%]="pos(s, r.first)" [style.width.%]="width(s, r.first, r.last)"></span>
+          </div>
+        </div>
+      } @empty {
+        @if (!s.loading) { <p class="kit-empty">Sin datos en este rango.</p> }
+      }
+    </tui-loader>
+  }
+</ng-template>
+
+<!-- Detalles: sistema, ventanas y procesos de la última muestra -->
+<ng-template [(tuiDialog)]="detailsOpen" [tuiDialogOptions]="{ label: 'Detalles de ' + (detailsDevice()?.name ?? ''), size: 'l' }">
+  @if (detailsDevice(); as d) {
+    <div class="kit-grid-2">
+      <section>
+        <h4 class="dlg-h">Equipo</h4>
+        <dl class="kit-facts">
+          <dt>Procesador</dt><dd>{{ d.system_info?.cpu_model || '—' }}</dd>
+          <dt>Núcleos</dt><dd>{{ d.system_info?.cpu_cores || '—' }}</dd>
+          <dt>RAM total</dt><dd>{{ bytes(d.system_info?.ram_total_bytes) }}</dd>
+          <dt>Disco total</dt><dd>{{ bytes(d.system_info?.disk_total_bytes) }}</dd>
+          <dt>Kernel</dt><dd>{{ d.system_info?.kernel_version || '—' }}</dd>
+          <dt>Arquitectura</dt><dd>{{ d.system_info?.arch || '—' }}</dd>
+          <dt>IP local</dt><dd class="kit-mono">{{ d.system_info?.ip_address || '—' }}</dd>
+          <dt>MAC</dt><dd class="kit-mono">{{ d.system_info?.mac_address || '—' }}</dd>
+          <dt>Zona horaria</dt><dd>{{ d.system_info?.timezone || '—' }}</dd>
+        </dl>
+      </section>
+      <section>
+        <h4 class="dlg-h">Última muestra</h4>
+        <dl class="kit-facts">
+          <dt>Encendido</dt><dd>{{ uptime(d.telemetry?.uptime_seconds) }}</dd>
+          <dt>RAM usada</dt><dd>{{ bytes(d.telemetry?.ram_used_bytes) }}</dd>
+          <dt>Batería</dt>
+          <dd>
+            @if (d.telemetry?.battery_pct != null) {
+              {{ d.telemetry!.battery_pct! | number: '1.0-0' }}%{{ d.telemetry?.is_charging ? ' · cargando' : '' }}
+            } @else { — }
+          </dd>
+          <dt>Ventanas</dt><dd>{{ (d.telemetry?.open_windows || []).length }}</dd>
+          <dt>Procesos</dt><dd>{{ (d.telemetry?.top_processes || []).length }}</dd>
+        </dl>
+      </section>
+    </div>
+    <h4 class="dlg-h">Ventanas abiertas</h4>
+    <ul class="wins">
+      @for (w of d.telemetry?.open_windows || []; track $index) { <li>{{ w.title || w.id }}</li> }
+      @empty { <li class="kit-muted">Sin datos (se actualizan con cada muestra).</li> }
+    </ul>
+    <h4 class="dlg-h">Procesos con más consumo</h4>
+    <div class="kit-table-wrap">
+      <table tuiTable size="s">
+        <thead><tr><th tuiTh>Proceso</th><th tuiTh>CPU %</th><th tuiTh>RAM %</th></tr></thead>
+        <tbody>
+          @for (p of d.telemetry?.top_processes || []; track $index) {
+            <tr><td tuiTd class="kit-mono">{{ p.name }}</td><td tuiTd>{{ p.cpu | number: '1.0-1' }}</td><td tuiTd>{{ p.memory | number: '1.0-1' }}</td></tr>
+          } @empty {
+            <tr><td tuiTd colspan="3" class="kit-empty">Sin datos.</td></tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  }
+</ng-template>
 
 <ng-template [(tuiDialog)]="shotOpen" [tuiDialogOptions]="{ label: 'Pantalla de ' + (shot()?.device?.name ?? ''), size: 'l' }">
   @if (shot(); as s) {

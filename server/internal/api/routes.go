@@ -288,8 +288,18 @@ func (s *Server) handleDeviceSubroutes(w http.ResponseWriter, r *http.Request) {
 					limit = l
 				}
 			}
+			// Charts ask for a time window: ?since=RFC3339
+			var since time.Time
+			if v := r.URL.Query().Get("since"); v != "" {
+				t, err := time.Parse(time.RFC3339, v)
+				if err != nil {
+					writeJSON(w, http.StatusBadRequest, map[string]string{"error": "since must be RFC3339"})
+					return
+				}
+				since = t
+			}
 
-			metrics, err := s.db.GetTelemetry(deviceID, limit)
+			metrics, err := s.db.GetTelemetrySince(deviceID, since, limit)
 			if err != nil {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 				return
